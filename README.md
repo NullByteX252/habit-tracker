@@ -36,7 +36,69 @@ The database layer lives in `js/db.js` (IndexedDB: versioned schema, transaction
 
 - Data from the older localStorage version is **migrated automatically** on first run.
 - If IndexedDB is unavailable (very old browsers, strict private mode), the app falls back to localStorage — nothing breaks.
-- Data stays in the browser (per-origin). Use one browser, or export/import if you need to move between devices.
+- By default data stays in the browser (per-origin).
+- **Optional:** connect a [Supabase](https://supabase.com) project (free tier is plenty) and create an account to sync your habits across devices — see below.
+
+## Cloud sync (optional, Supabase)
+
+The app is local-first: everything works offline with IndexedDB, and when you connect a Supabase project and sign in, habits and logs are mirrored to Postgres so they follow you across devices. The Supabase SDK is loaded from a CDN; if it can't be fetched, the app simply stays local-only.
+
+### 1. Create a project
+
+1. Sign up at [supabase.com](https://supabase.com) and create a new project (free tier is fine).
+2. In your project: **SQL Editor → New query**, paste the SQL below, and run it. This creates the `habits` and `logs` tables with **Row Level Security** (each user can only see their own rows).
+3. Copy your **Project URL** and **anon (public) key** from **Settings → API**. Anon keys are designed to be public — safe to embed in a client app.
+
+```sql
+-- habits: one row per habit
+create table if not exists public.habits (
+  id text primary key,
+  user_id uuid not null references auth.users (id) on delete cascade,
+  name text not null,
+  emoji text not null default '',
+  color text not null default '#5b9a78',
+  frequency text not null default 'daily',
+  days text[],
+  created_at timestamptz not null default now(),
+  "order" integer not null default 0
+);
+
+-- logs: one row per completion (the log is its own data model)
+create table if not exists public.logs (
+  id text primary key,
+  habit_id text not null references public.habits (id) on delete cascade,
+  date date not null,
+  created_at timestamptz not null default now()
+);
+create index if not exists logs_habit_id_idx on public.logs (habit_id);
+create index if not exists logs_date_idx on public.logs (date);
+
+-- Row Level Security: users only ever see their own data
+alter table public.habits enable row level security;
+alter table public.logs enable row level security;
+
+create policy "own habits" on public.habits
+  for all using (auth.uid() = user_id) with check (auth.uid() = user_id);
+
+create policy "own logs" on public.logs
+  for all using (exists (
+    select 1 from public.habits h
+    where h.id = habit_id and h.user_id = auth.uid()
+  ));
+```
+
+> **Note:** email confirmation is on by default — new users get a confirmation email before they can sign in. You can also enable password recovery in **Authentication → Providers → Email**.
+
+### 2. Connect in the app
+
+On the welcome screen (or via the **Sync** button in the top bar): paste your project URL and anon key, hit **Connect database**, then **create an account** or **log in**.
+
+### How sync works
+
+- Every mutation is written to the active backend — Supabase when signed in, IndexedDB otherwise — and mirrored to the other.
+- On sign-in, the cloud copy is pulled into the local database (on a brand-new project, your local data is pushed up first).
+- Data is never shared between accounts: RLS scopes every row to its owner.
+- Signing out keeps your local copy intact; the **avatar chip** in the top bar signs you out.
 
 ## Run it
 
@@ -57,10 +119,11 @@ The runnable app is the self-contained `index.html`. The same code lives modular
 | File | Purpose |
 |------|---------|
 | `js/db.js` | IndexedDB database layer (stores, transactions, indexes) |
-| `js/state.js` | In-memory store, DB-backed with localStorage fallback + migration |
+| `js/supabase.js` | Optional cloud layer — Supabase auth + Postgres sync |
+| `js/state.js` | In-memory store; routes writes to Supabase (when signed in) or IndexedDB (local) |
 | `js/dates.js` / `js/streaks.js` | Date keys, streak math, milestones |
-| `js/components/` | `HabitCard`, `HabitList`, `StreakBadge`, `TodaySection`, `Heatmap`, `StatsPanel`, `WeekReview`, `HabitFormModal`, `Topbar` |
-| `js/main.js` | Bootstrap — renders after the database loads |
+| `js/components/` | `HabitCard`, `HabitList`, `StreakBadge`, `TodaySection`, `Heatmap`, `StatsPanel`, `WeekReview`, `HabitFormModal`, `AuthScreen`, `Topbar` |
+| `js/main.js` | Bootstrap — renders after local data loads, gates on auth |
 
 ## Deploy to GitHub Pages
 
@@ -75,7 +138,7 @@ Every push to `main` redeploys automatically — there is no build step.
 - [x] Core tracking (habits, streaks, heatmap, stats)
 - [x] Weekly review + drag-to-reorder
 - [x] IndexedDB persistence with migration
+- [x] Accounts + cross-device sync via Supabase (auth, RLS-protected tables)
 - [ ] Per-completion notes and reminders
-- [ ] Cross-device sync via a cloud backend (the `logs` schema is ready for it)
 - [ ] Installable PWA (manifest + service worker) — first step toward an Android app
 - [ ] Android app for the Play Store (PWA wrapper or Capacitor)

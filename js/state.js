@@ -1,17 +1,24 @@
-/* state.js — in-memory store backed by the IndexedDB database (js/db.js).
-   Two separate data models live here, mirrored to two object stores:
-   - habits:      array of habit records            -> `habits` store
-   - completions: Map(habitId -> Set('YYYY-MM-DD')) -> `logs` store
+/* state.js — in-memory store, backed by two interchangeable backends.
+   Two separate data models live here, mirrored to object stores / tables:
+   - habits:      array of habit records            -> `habits` store/table
+   - completions: Map(habitId -> Set('YYYY-MM-DD')) -> `logs` store/table
                    (one row per completion, so notes/reminders can be added
                     per entry without touching the habit model)
-   localStorage is used only as a fallback when IndexedDB is unavailable;
-   legacy localStorage data is migrated into the database on first run. */
+
+   Persistence routing (per mutation):
+   1. Supabase (js/supabase.js) — when configured AND signed in
+   2. IndexedDB (js/db.js)      — default local database
+   3. localStorage             — last-resort fallback
+   Legacy localStorage data is migrated into the database on first run.
+   When a user signs in, sync() pulls the cloud copy (or pushes local
+   state up on a brand-new project). */
 (function () {
   'use strict';
 
   const D = window.Steady.dates;
   const S = window.Steady.streaks;
   const db = window.Steady.db || null;
+  const sb = window.Steady.supabase || null;
 
   const LEGACY_KEY = 'steady.data.v1';
   const THEME_KEY = 'steady.theme';
@@ -41,8 +48,16 @@
     try { localStorage.setItem(LEGACY_KEY, serialize()); } catch (e) { console.warn('Could not save data', e); }
   }
 
-  // Route a persistence write to the database; localStorage if unavailable.
+  // Route a persistence write to the active backend. Fire-and-forget:
+  // errors are logged, never thrown into the UI path.
   function write(fn) {
+    if (sb && sb.isReady() && sb.isAuthed()) {
+      try {
+        const p = fn(sb);
+        if (p && p.catch) p.catch(function (e) { console.warn('Could not save to cloud', e); });
+      } catch (e) { console.warn('Could not save to cloud', e); }
+      return;
+    }
     if (!db || !db.isAvailable()) { lsWrite(); return; }
     try { fn(db); } catch (e) { console.warn('Could not save data', e); }
   }
@@ -109,8 +124,8 @@
       });
   }
 
-  // Load state from the database (migrating legacy localStorage data when the
-  // database is empty). Resolves when the app is ready to render.
+  // Load state from the database (migrating legacy localStorage data when
+  // the database is empty). Resolves when the app is ready to render.
   function load() {
     if (!db || !db.isAvailable()) {
       loadFromLocalStorage();
@@ -144,6 +159,20 @@
 
   // Full-state write (kept for compatibility and bulk recovery).
   function save() {
+    const rows = [];
+    completions.forEach(function (set, id) {
+      set.forEach(function (date) {
+        rows.push({ id: id + '::' + date, habitId: id, date: date, createdAt: new Date().toISOString() });
+      });
+    });
+    write(function (t) { t.putAllHabits(habits); t.putLogs(rows); });
+  }
+
+  // ---- cloud sync ------------------------------------------------------
+
+  let syncing = false;
+
+  function mirrorToDb() {
     if (!db || !db.isAvailable()) { lsWrite(); return; }
     const rows = [];
     completions.forEach(function (set, id) {
@@ -151,7 +180,44 @@
         rows.push({ id: id + '::' + date, habitId: id, date: date, createdAt: new Date().toISOString() });
       });
     });
-    write(function (d) { d.putAllHabits(habits); d.putLogs(rows); });
+    db.ready
+      .then(function () { return db.putAllHabits(habits); })
+      .then(function () { return db.putLogs(rows); })
+      .catch(function (e) { console.warn('Could not mirror to local database', e); });
+  }
+
+  function pushLocal() {
+    if (!sb || !sb.isReady() || !sb.isAuthed()) return;
+    const rows = [];
+    completions.forEach(function (set, id) {
+      set.forEach(function (date) {
+        rows.push({ id: id + '::' + date, habitId: id, date: date, createdAt: new Date().toISOString() });
+      });
+    });
+    write(function (t) { t.putAllHabits(habits); t.putLogs(rows); });
+  }
+
+  // Pull the cloud copy into local state (remote is authoritative), or
+  // push local state up on the first sign-in from a fresh project.
+  function sync() {
+    if (syncing || !sb || !sb.isReady() || !sb.isAuthed()) return Promise.resolve();
+    syncing = true;
+    return Promise.all([sb.fetchHabits(), sb.fetchLogs()])
+      .then(function (results) {
+        const hs = results[0] || [], rows = results[1] || [];
+        if (hs.length || rows.length) {
+          applyHabits(hs);
+          applyLogsFromRows(rows);
+          mirrorToDb();
+        } else {
+          pushLocal();
+        }
+        emit();
+      })
+      .catch(function (e) {
+        console.warn('Cloud sync failed — staying on local data', e);
+      })
+      .then(function () { syncing = false; });
   }
 
   function emit() {
@@ -177,7 +243,7 @@
       order: habits.length,
     };
     habits.push(habit);
-    write(function (d) { d.putHabit(habit); });
+    write(function (t) { t.putHabit(habit); });
     emit();
     return habit;
   }
@@ -192,14 +258,14 @@
       habit.frequency = patch.frequency === 'weekly' ? 'weekly' : 'daily';
       habit.days = patch.frequency === 'weekly' ? Array.from(patch.days || []) : null;
     }
-    write(function (d) { d.putHabit(habit); });
+    write(function (t) { t.putHabit(habit); });
     emit();
   }
 
   function deleteHabit(id) {
     habits = habits.filter(function (h) { return h.id !== id; });
     completions.delete(id);
-    write(function (d) { d.deleteHabitWithLogs(id); });
+    write(function (t) { t.deleteHabitWithLogs(id); });
     emit();
   }
 
@@ -215,13 +281,13 @@
     }
     habits = next;
     habits.forEach(function (h, i) { h.order = i; });
-    write(function (d) { d.putAllHabits(habits); });
+    write(function (t) { t.putAllHabits(habits); });
     emit();
   }
 
-  // Toggle a completion entry for (habitId, dateKey). Returns info about the
-  // change so callers can celebrate, toast, etc. `anchor` is the element to
-  // burst confetti from (the check button or heatmap cell).
+  // Toggle a completion entry for (habitId, dateKey). Returns info about
+  // the change so callers can celebrate, toast, etc. `anchor` is the
+  // element to burst confetti from (the check button or heatmap cell).
   function toggleCompletion(habitId, key, anchor) {
     const habit = habits.find(function (h) { return h.id === habitId; });
     if (!habit || !key) return null;
@@ -238,8 +304,8 @@
 
     // One database row per completion entry — the log is its own data model.
     const rowId = habitId + '::' + key;
-    if (wasDone) write(function (d) { d.deleteLog(rowId); });
-    else write(function (d) { d.putLogs([{ id: rowId, habitId: habitId, date: key, createdAt: new Date().toISOString() }]); });
+    if (wasDone) write(function (t) { t.deleteLog(rowId); });
+    else write(function (t) { t.putLogs([{ id: rowId, habitId: habitId, date: key, createdAt: new Date().toISOString() }]); });
     emit();
 
     const result = { habit: habit, key: key, completed: !wasDone, prev: prev, now: now };
@@ -306,6 +372,7 @@
     get completions() { return completions; },
     load: load,
     save: save,
+    sync: sync,
     subscribe: subscribe,
     emit: emit,
     addHabit: addHabit,

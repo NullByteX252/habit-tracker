@@ -1,10 +1,12 @@
-/* main.js — bootstrap and wiring. Renders only after the database has
-   loaded (IndexedDB opens asynchronously), so the first paint never shows
-   stale or empty data. */
+/* main.js — bootstrap and wiring. Loads local data (IndexedDB, with
+   localStorage migration), restores any Supabase session, syncs when
+   signed in, then renders — showing the auth screen first whenever a
+   connection is configured but nobody is signed in. */
 (function () {
   'use strict';
 
   const store = window.Steady.store;
+  const sb = window.Steady.supabase || null;
   const C = window.Steady.components;
 
   store.initTheme();
@@ -24,9 +26,14 @@
     const t = e.target;
     if (t && (t.tagName === 'INPUT' || t.tagName === 'TEXTAREA' || t.tagName === 'SELECT' || t.isContentEditable)) return;
     if (document.querySelector('.modal-overlay')) return;
+    if (document.querySelector('.auth-screen:not(.hidden)')) return;
     e.preventDefault();
     C.HabitForm.open();
   });
+
+  // Kick off the cloud layer (never blocks rendering — the lib is picked
+  // up whenever the async CDN script lands).
+  if (sb) sb.init();
 
   store.load().then(function () {
     C.Topbar.init();
@@ -36,5 +43,13 @@
     C.Heatmap.init(document.getElementById('heatmap'));
     C.WeekReview.init(document.getElementById('review'));
     renderAll();
+
+    // Sign-ins / restores re-sync; sign-outs re-gate the UI.
+    if (sb) sb.onChange(function () {
+      if (sb.isAuthed()) store.sync();
+    });
+
+    // Decides whether to show the welcome / sign-in screen.
+    C.AuthScreen.init();
   });
 })();

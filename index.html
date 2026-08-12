@@ -17,6 +17,9 @@
   <title>Steady · Habit Tracker</title>
   <meta name="description" content="A calm habit tracker — small steps, every day.">
   <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'%3E%3Ctext y='.9em' font-size='90'%3E%F0%9F%8C%B1%3C/text%3E%3C/svg%3E">
+  <!-- Optional cloud layer: Supabase SDK (auth + Postgres sync). Loaded
+       async; if it cannot be fetched the app stays local-only. -->
+  <script async src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2/dist/umd/supabase.min.js"></script>
   <style>
 /* ============================================================
    Steady — habit tracker design system
@@ -1704,9 +1707,182 @@ body.modal-open {
 *::-webkit-scrollbar-track {
   background: transparent;
 }
+
+/* ---------- account chip + auth screen ---------- */
+
+#account-chip {
+  display: inline-flex;
+}
+
+.chip-user {
+  width: 36px;
+  height: 36px;
+  border-radius: 50%;
+  border: none;
+  background: var(--primary-soft);
+  color: var(--primary);
+  font-weight: 700;
+  font-size: 15px;
+  cursor: pointer;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  transition: transform 0.15s ease, box-shadow 0.15s ease, background-color 0.15s ease;
+}
+
+.chip-user:hover {
+  transform: translateY(-1px);
+  box-shadow: var(--shadow-sm);
+  background: color-mix(in srgb, var(--primary-soft) 70%, var(--primary) 30%);
+}
+
+.btn-block {
+  width: 100%;
+  justify-content: center;
+}
+
+.auth-screen {
+  position: fixed;
+  inset: 0;
+  z-index: 100;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 24px;
+  overflow-y: auto;
+  background:
+    radial-gradient(1100px 560px at 15% -10%, var(--primary-soft), transparent 60%),
+    radial-gradient(900px 520px at 110% 115%, var(--accent-soft), transparent 55%),
+    var(--bg);
+}
+
+.auth-screen.hidden {
+  display: none;
+}
+
+.auth-card {
+  width: min(430px, 100%);
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-lg);
+  box-shadow: var(--shadow-md);
+  padding: 34px 32px 24px;
+}
+
+.auth-brand {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  margin-bottom: 22px;
+}
+
+.auth-title {
+  font-size: 24px;
+  line-height: 1.25;
+  letter-spacing: -0.02em;
+  margin: 0 0 8px;
+}
+
+.auth-sub {
+  color: var(--text-2);
+  font-size: 14px;
+  line-height: 1.55;
+  margin: 0 0 22px;
+}
+
+.auth-form .form-row {
+  margin-bottom: 14px;
+}
+
+.auth-form .form-label {
+  display: block;
+  margin-bottom: 6px;
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--text-2);
+}
+
+.auth-hint {
+  margin: 8px 0 0;
+  font-size: 12px;
+  line-height: 1.5;
+  color: var(--text-3);
+}
+
+.auth-divider {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin: 18px 0;
+  font-size: 12.5px;
+  color: var(--text-3);
+}
+
+.auth-divider::before,
+.auth-divider::after {
+  content: '';
+  flex: 1;
+  height: 1px;
+  background: var(--border);
+}
+
+.auth-links {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 10px;
+}
+
+.auth-link {
+  background: none;
+  border: none;
+  padding: 0;
+  cursor: pointer;
+  font-size: 13.5px;
+  color: var(--primary);
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+
+.auth-link:hover {
+  color: var(--primary-strong);
+}
+
+.auth-notice {
+  background: var(--accent-soft);
+  color: var(--text-2);
+  font-size: 13px;
+  line-height: 1.5;
+  padding: 9px 12px;
+  border-radius: var(--radius-sm);
+  margin-bottom: 14px;
+}
+
+.auth-notice.auth-notice-error {
+  background: var(--danger-soft);
+  color: var(--danger);
+}
+
+.auth-foot {
+  margin: 20px 0 0;
+  font-size: 12px;
+  line-height: 1.5;
+  text-align: center;
+  color: var(--text-3);
+}
   </style>
 </head>
 <body>
+  <div id="auth-screen" class="auth-screen hidden" role="dialog" aria-modal="true" aria-label="Sign in">
+    <div class="auth-card">
+      <div id="auth-brand" class="auth-brand"></div>
+      <h1 class="auth-title" id="auth-title"></h1>
+      <p class="auth-sub" id="auth-sub"></p>
+      <div id="auth-body"></div>
+      <p class="auth-foot">Habits live in this browser — connect a Supabase project to sync across devices.</p>
+    </div>
+  </div>
+
   <header class="topbar">
     <div class="topbar-inner container">
       <div id="brand" class="brand"></div>
@@ -1727,7 +1903,7 @@ body.modal-open {
   </main>
 
   <footer class="footer container">
-    <p>Made with 🌱 · your data stays in this browser</p>
+    <p>Made with 🌱 · local-first, syncs to your own Supabase project when connected</p>
   </footer>
 
   <div id="modal-root"></div>
@@ -2117,6 +2293,252 @@ body.modal-open {
 })();
 
 /* ============================================================
+   Module: js/supabase.js — optional cloud layer (auth + Postgres sync) for Steady.
+   ============================================================ */
+(function () {
+  'use strict';
+
+  const CONFIG_KEY = 'steady.supabase.config';
+
+  let config = null;   // { url, anonKey }
+  let client = null;   // supabase client instance
+  let user = null;     // signed-in user (or null)
+  let ready = false;   // client created successfully
+  let libLoaded = false; // CDN lib present (regardless of config)
+  let booting = false; // bootstrap() in progress
+  let readyPromise = null;
+  const listeners = new Set();
+
+  // ---- config ---------------------------------------------------------
+
+  function loadConfig() {
+    try {
+      const raw = localStorage.getItem(CONFIG_KEY);
+      if (raw) {
+        const c = JSON.parse(raw);
+        if (c && typeof c.url === 'string' && c.url.indexOf('http') === 0 && typeof c.anonKey === 'string' && c.anonKey) {
+          config = { url: c.url, anonKey: c.anonKey };
+        }
+      }
+    } catch (e) { /* ignore */ }
+  }
+
+  function emit() {
+    listeners.forEach(function (fn) {
+      try { fn(); } catch (e) { console.error(e); }
+    });
+  }
+
+  function makeClient() {
+    if (!config) return null;
+    if (!window.supabase || typeof window.supabase.createClient !== 'function') return null;
+    try {
+      return window.supabase.createClient(config.url, config.anonKey, {
+        auth: { persistSession: true, autoRefreshToken: true, detectSessionInUrl: true },
+      });
+    } catch (e) {
+      console.warn('Could not create Supabase client', e);
+      return null;
+    }
+  }
+
+  // The CDN script loads asynchronously; wait briefly for it to appear.
+  function waitForLib(timeoutMs) {
+    if (window.supabase && typeof window.supabase.createClient === 'function') return Promise.resolve();
+    return new Promise(function (resolve) {
+      const start = Date.now();
+      const timer = setInterval(function () {
+        if ((window.supabase && typeof window.supabase.createClient === 'function') || Date.now() - start > timeoutMs) {
+          clearInterval(timer);
+          resolve();
+        }
+      }, 100);
+    });
+  }
+
+  // Create the client and restore any persisted session. Idempotent.
+  function bootstrap() {
+    if (booting || client) return Promise.resolve();
+    booting = true;
+    libLoaded = !!(window.supabase && typeof window.supabase.createClient === 'function');
+    client = makeClient();
+    ready = !!client;
+    if (!client) { booting = false; emit(); return Promise.resolve(); }
+    return client.auth.getSession().then(function (res) {
+      user = res.data && res.data.session ? res.data.session.user : null;
+      client.auth.onAuthStateChange(function (event, session) {
+        user = session ? session.user : null;
+        emit();
+      });
+      emit();
+      booting = false;
+    }).catch(function (e) {
+      console.warn('Could not restore session', e);
+      user = null;
+      emit();
+      booting = false;
+    });
+  }
+
+  // Boot the cloud layer. Never blocks rendering: it resolves quickly and
+  // the CDN lib is picked up the moment it arrives (see watcher below).
+  function init() {
+    loadConfig();
+    if (!readyPromise) {
+      readyPromise = waitForLib(3000).then(bootstrap);
+      // If the CDN script is still downloading, catch it whenever it lands.
+      if (!window.supabase) {
+        const watcher = setInterval(function () {
+          if (window.supabase && typeof window.supabase.createClient === 'function' && !client) {
+            clearInterval(watcher);
+            bootstrap();
+          }
+        }, 1000);
+        setTimeout(function () { clearInterval(watcher); }, 30000);
+      }
+    }
+    return readyPromise;
+  }
+
+  // Save a project config and (re)create the client. Resolves true when
+  // the client is usable.
+  function configure(url, anonKey) {
+    const cleanUrl = String(url || '').trim().replace(/\/+$/, '');
+    const cleanKey = String(anonKey || '').trim();
+    try { localStorage.setItem(CONFIG_KEY, JSON.stringify({ url: cleanUrl, anonKey: cleanKey })); } catch (e) { /* ignore */ }
+    config = { url: cleanUrl, anonKey: cleanKey };
+    booting = false;
+    client = null;
+    ready = false;
+    user = null;
+    libLoaded = !!(window.supabase && typeof window.supabase.createClient === 'function');
+    return bootstrap().then(function () { return ready; });
+  }
+
+  function clearConfig() {
+    try { localStorage.removeItem(CONFIG_KEY); } catch (e) { /* ignore */ }
+    const old = client;
+    config = null;
+    client = null;
+    ready = false;
+    user = null;
+    if (old) old.auth.signOut().catch(function () { /* ignore */ });
+    emit();
+  }
+
+  // ---- auth -----------------------------------------------------------
+
+  function signIn(email, password) {
+    return client.auth.signInWithPassword({ email: email, password: password });
+  }
+
+  function signUp(email, password) {
+    return client.auth.signUp({ email: email, password: password });
+  }
+
+  function signOut() {
+    return client.auth.signOut().catch(function () { /* ignore */ });
+  }
+
+  // ---- remote data (habits + logs tables) ------------------------------
+
+  function mapHabit(h) {
+    return {
+      id: h.id,
+      name: h.name,
+      emoji: h.emoji || '',
+      color: h.color || '#5b9a78',
+      frequency: h.frequency || 'daily',
+      days: h.days || null,
+      created_at: h.createdAt || new Date().toISOString(),
+      order: h.order || 0,
+    };
+  }
+
+  function unmapHabit(r) {
+    return {
+      id: r.id,
+      name: r.name,
+      emoji: r.emoji || '',
+      color: r.color,
+      frequency: r.frequency || 'daily',
+      days: Array.isArray(r.days) ? r.days : null,
+      createdAt: r.created_at,
+      order: r.order || 0,
+    };
+  }
+
+  function mapLog(e) {
+    return { id: e.id, habit_id: e.habitId, date: e.date, created_at: e.createdAt || new Date().toISOString() };
+  }
+
+  function unmapLog(r) {
+    return { id: r.id, habitId: r.habit_id, date: String(r.date).slice(0, 10), createdAt: r.created_at };
+  }
+
+  function check(res) {
+    if (res && res.error) throw res.error;
+    return res;
+  }
+
+  function fetchHabits() {
+    return client.from('habits').select('*').order('order').then(check).then(function (r) { return r.data || []; });
+  }
+
+  function fetchLogs() {
+    return client.from('logs').select('*').then(check).then(function (r) { return r.data || []; });
+  }
+
+  function putHabit(h) {
+    return client.from('habits').upsert(mapHabit(h), { onConflict: 'id' }).then(check);
+  }
+
+  function putAllHabits(list) {
+    return client.from('habits').upsert((list || []).map(mapHabit), { onConflict: 'id' }).then(check);
+  }
+
+  function putLogs(entries) {
+    return client.from('logs').upsert((entries || []).map(mapLog), { onConflict: 'id' }).then(check);
+  }
+
+  function deleteLog(id) {
+    return client.from('logs').delete().eq('id', id).then(check);
+  }
+
+  function deleteHabitWithLogs(id) {
+    return client.from('logs').delete().eq('habit_id', id)
+      .then(check)
+      .then(function () { return client.from('habits').delete().eq('id', id); })
+      .then(check);
+  }
+
+  window.Steady = window.Steady || {};
+  window.Steady.supabase = {
+    init: init,
+    configure: configure,
+    clearConfig: clearConfig,
+    isReady: function () { return ready && !!client; },
+    isLibLoaded: function () { return libLoaded; },
+    isAuthed: function () { return ready && !!client && !!user; },
+    isConfigured: function () { return !!config; },
+    getUser: function () { return user || null; },
+    signIn: signIn,
+    signUp: signUp,
+    signOut: signOut,
+    fetchHabits: fetchHabits,
+    fetchLogs: fetchLogs,
+    putHabit: putHabit,
+    putAllHabits: putAllHabits,
+    putLogs: putLogs,
+    deleteLog: deleteLog,
+    deleteHabitWithLogs: deleteHabitWithLogs,
+    onChange: function (fn) {
+      listeners.add(fn);
+      return function () { listeners.delete(fn); };
+    },
+  };
+})();
+/* ============================================================
    Module: js/db.js — database layer (IndexedDB) for Steady.
    Versioned schema, transactions, and indexes. Data models live
    in separate object stores so they can grow independently:
@@ -2304,16 +2726,7 @@ body.modal-open {
 })();
 
 /* ============================================================
-   Module: js/state.js — in-memory store backed by the IndexedDB
-   database (js/db.js). Two separate data models live here,
-   mirrored to two object stores:
-   - habits:      array of habit records            -> `habits` store
-   - completions: Map(habitId -> Set('YYYY-MM-DD')) -> `logs` store
-                   (one row per completion, so notes/reminders can be
-                    added per entry without touching the habit model)
-   localStorage is used only as a fallback when IndexedDB is
-   unavailable; legacy localStorage data is migrated into the
-   database on first run.
+   Module: js/state.js — in-memory store, backed by interchangeable backends.
    ============================================================ */
 (function () {
   'use strict';
@@ -2321,6 +2734,7 @@ body.modal-open {
   const D = window.Steady.dates;
   const S = window.Steady.streaks;
   const db = window.Steady.db || null;
+  const sb = window.Steady.supabase || null;
 
   const LEGACY_KEY = 'steady.data.v1';
   const THEME_KEY = 'steady.theme';
@@ -2350,8 +2764,16 @@ body.modal-open {
     try { localStorage.setItem(LEGACY_KEY, serialize()); } catch (e) { console.warn('Could not save data', e); }
   }
 
-  // Route a persistence write to the database; localStorage if unavailable.
+  // Route a persistence write to the active backend. Fire-and-forget:
+  // errors are logged, never thrown into the UI path.
   function write(fn) {
+    if (sb && sb.isReady() && sb.isAuthed()) {
+      try {
+        const p = fn(sb);
+        if (p && p.catch) p.catch(function (e) { console.warn('Could not save to cloud', e); });
+      } catch (e) { console.warn('Could not save to cloud', e); }
+      return;
+    }
     if (!db || !db.isAvailable()) { lsWrite(); return; }
     try { fn(db); } catch (e) { console.warn('Could not save data', e); }
   }
@@ -2418,8 +2840,8 @@ body.modal-open {
       });
   }
 
-  // Load state from the database (migrating legacy localStorage data when the
-  // database is empty). Resolves when the app is ready to render.
+  // Load state from the database (migrating legacy localStorage data when
+  // the database is empty). Resolves when the app is ready to render.
   function load() {
     if (!db || !db.isAvailable()) {
       loadFromLocalStorage();
@@ -2453,6 +2875,20 @@ body.modal-open {
 
   // Full-state write (kept for compatibility and bulk recovery).
   function save() {
+    const rows = [];
+    completions.forEach(function (set, id) {
+      set.forEach(function (date) {
+        rows.push({ id: id + '::' + date, habitId: id, date: date, createdAt: new Date().toISOString() });
+      });
+    });
+    write(function (t) { t.putAllHabits(habits); t.putLogs(rows); });
+  }
+
+  // ---- cloud sync ------------------------------------------------------
+
+  let syncing = false;
+
+  function mirrorToDb() {
     if (!db || !db.isAvailable()) { lsWrite(); return; }
     const rows = [];
     completions.forEach(function (set, id) {
@@ -2460,7 +2896,44 @@ body.modal-open {
         rows.push({ id: id + '::' + date, habitId: id, date: date, createdAt: new Date().toISOString() });
       });
     });
-    write(function (d) { d.putAllHabits(habits); d.putLogs(rows); });
+    db.ready
+      .then(function () { return db.putAllHabits(habits); })
+      .then(function () { return db.putLogs(rows); })
+      .catch(function (e) { console.warn('Could not mirror to local database', e); });
+  }
+
+  function pushLocal() {
+    if (!sb || !sb.isReady() || !sb.isAuthed()) return;
+    const rows = [];
+    completions.forEach(function (set, id) {
+      set.forEach(function (date) {
+        rows.push({ id: id + '::' + date, habitId: id, date: date, createdAt: new Date().toISOString() });
+      });
+    });
+    write(function (t) { t.putAllHabits(habits); t.putLogs(rows); });
+  }
+
+  // Pull the cloud copy into local state (remote is authoritative), or
+  // push local state up on the first sign-in from a fresh project.
+  function sync() {
+    if (syncing || !sb || !sb.isReady() || !sb.isAuthed()) return Promise.resolve();
+    syncing = true;
+    return Promise.all([sb.fetchHabits(), sb.fetchLogs()])
+      .then(function (results) {
+        const hs = results[0] || [], rows = results[1] || [];
+        if (hs.length || rows.length) {
+          applyHabits(hs);
+          applyLogsFromRows(rows);
+          mirrorToDb();
+        } else {
+          pushLocal();
+        }
+        emit();
+      })
+      .catch(function (e) {
+        console.warn('Cloud sync failed — staying on local data', e);
+      })
+      .then(function () { syncing = false; });
   }
 
   function emit() {
@@ -2486,7 +2959,7 @@ body.modal-open {
       order: habits.length,
     };
     habits.push(habit);
-    write(function (d) { d.putHabit(habit); });
+    write(function (t) { t.putHabit(habit); });
     emit();
     return habit;
   }
@@ -2501,14 +2974,14 @@ body.modal-open {
       habit.frequency = patch.frequency === 'weekly' ? 'weekly' : 'daily';
       habit.days = patch.frequency === 'weekly' ? Array.from(patch.days || []) : null;
     }
-    write(function (d) { d.putHabit(habit); });
+    write(function (t) { t.putHabit(habit); });
     emit();
   }
 
   function deleteHabit(id) {
     habits = habits.filter(function (h) { return h.id !== id; });
     completions.delete(id);
-    write(function (d) { d.deleteHabitWithLogs(id); });
+    write(function (t) { t.deleteHabitWithLogs(id); });
     emit();
   }
 
@@ -2524,13 +2997,13 @@ body.modal-open {
     }
     habits = next;
     habits.forEach(function (h, i) { h.order = i; });
-    write(function (d) { d.putAllHabits(habits); });
+    write(function (t) { t.putAllHabits(habits); });
     emit();
   }
 
-  // Toggle a completion entry for (habitId, dateKey). Returns info about the
-  // change so callers can celebrate, toast, etc. `anchor` is the element to
-  // burst confetti from (the check button or heatmap cell).
+  // Toggle a completion entry for (habitId, dateKey). Returns info about
+  // the change so callers can celebrate, toast, etc. `anchor` is the
+  // element to burst confetti from (the check button or heatmap cell).
   function toggleCompletion(habitId, key, anchor) {
     const habit = habits.find(function (h) { return h.id === habitId; });
     if (!habit || !key) return null;
@@ -2547,8 +3020,8 @@ body.modal-open {
 
     // One database row per completion entry — the log is its own data model.
     const rowId = habitId + '::' + key;
-    if (wasDone) write(function (d) { d.deleteLog(rowId); });
-    else write(function (d) { d.putLogs([{ id: rowId, habitId: habitId, date: key, createdAt: new Date().toISOString() }]); });
+    if (wasDone) write(function (t) { t.deleteLog(rowId); });
+    else write(function (t) { t.putLogs([{ id: rowId, habitId: habitId, date: key, createdAt: new Date().toISOString() }]); });
     emit();
 
     const result = { habit: habit, key: key, completed: !wasDone, prev: prev, now: now };
@@ -2615,6 +3088,7 @@ body.modal-open {
     get completions() { return completions; },
     load: load,
     save: save,
+    sync: sync,
     subscribe: subscribe,
     emit: emit,
     addHabit: addHabit,
@@ -2632,7 +3106,7 @@ body.modal-open {
 
 /* ============================================================
    Module: js/components/StreakBadge.js — current-streak pill with
-   milestone glow levels.
+   milestone glow.
    ============================================================ */
 (function () {
   'use strict';
@@ -2659,7 +3133,6 @@ body.modal-open {
   window.Steady.components = window.Steady.components || {};
   window.Steady.components.StreakBadge = { render: render };
 })();
-
 /* ============================================================
    Module: js/components/HabitCard.js — one habit row in the checklist.
    ============================================================ */
@@ -3678,13 +4151,235 @@ body.modal-open {
 })();
 
 /* ============================================================
-   Module: js/components/Topbar.js — brand, theme toggle, and the
-   primary "New habit" action.
+   Module: js/components/AuthScreen.js — welcome / connect / sign-in / sign-up overlay.
+   ============================================================ */
+(function () {
+  'use strict';
+
+  const sb = window.Steady.supabase || null;
+  const { esc } = window.Steady.dom;
+  const SEEN_KEY = 'steady.auth.seen';
+
+  let screen = null;
+  let body = null;
+  let visible = false;
+  let notice = ''; // sticky notice for the current screen state
+
+  function init() {
+    screen = document.getElementById('auth-screen');
+    if (!screen) return;
+    body = document.getElementById('auth-body');
+    const brand = document.getElementById('auth-brand');
+    if (brand) brand.innerHTML = '<span class="brand-mark">' + window.Steady.icons.sprout + '</span><span class="brand-name">steady</span>';
+    if (sb) sb.onChange(reconsider);
+    reconsider();
+  }
+
+  // Decide whether the screen should be up.
+  function reconsider() {
+    if (!screen) return;
+    if (sb && sb.isAuthed()) { hide(); return; }
+    if (!sb || !sb.isLibLoaded()) {
+      if (sb && sb.isConfigured()) {
+        show('connect', 'The sync library could not be loaded — check your connection and try again.');
+        return;
+      }
+      hide(); // no cloud available: plain local mode
+      return;
+    }
+    if (!sb.isConfigured()) {
+      try { if (localStorage.getItem(SEEN_KEY)) { hide(); return; } } catch (e) { /* ignore */ }
+      show('connect');
+      return;
+    }
+    show('login');
+  }
+
+  function show(mode, newNotice) {
+    if (!screen) return;
+    visible = true;
+    screen.classList.remove('hidden');
+    render(mode || (sb && sb.isConfigured() ? 'login' : 'connect'), newNotice);
+  }
+
+  function hide() {
+    visible = false;
+    if (screen) screen.classList.add('hidden');
+  }
+
+  // ---- rendering -------------------------------------------------------
+
+  function render(mode, newNotice) {
+    if (!body) return;
+    if (newNotice !== undefined) notice = newNotice;
+    else if (mode !== 'connect') notice = ''; // non-connect screens start clean
+    const title = document.getElementById('auth-title');
+    const sub = document.getElementById('auth-sub');
+
+    if (mode === 'connect') {
+      if (title) title.textContent = 'Sync across your devices';
+      if (sub) sub.textContent = 'Steady works locally by default. Connect a free Supabase project to back up your habits and follow you anywhere.';
+      body.innerHTML = connectHtml(notice);
+      bindConnect();
+    } else if (mode === 'register') {
+      if (title) title.textContent = 'Create your account';
+      if (sub) sub.textContent = 'A few seconds, then your habits sync everywhere you sign in.';
+      body.innerHTML = formHtml('register', notice);
+      bindForm('register');
+    } else {
+      if (title) title.textContent = 'Welcome back';
+      if (sub) sub.textContent = 'Log in to pull your habits from the cloud.';
+      body.innerHTML = formHtml('login', notice);
+      bindForm('login');
+    }
+  }
+
+  function connectHtml(notice) {
+    return noticeHtml(notice) +
+      '<form class="auth-form" id="auth-connect-form" novalidate>' +
+      '<div class="form-row"><label class="form-label" for="auth-url">Project URL</label>' +
+      '<input class="input" id="auth-url" type="url" placeholder="https://abcdefghijklm.supabase.co" autocomplete="off"></div>' +
+      '<div class="form-row"><label class="form-label" for="auth-anon">Anon (public) key</label>' +
+      '<input class="input" id="auth-anon" type="text" placeholder="eyJhbGciOi…" autocomplete="off">' +
+      '<p class="auth-hint">Both are in your Supabase project under Settings → API. Anon keys are public by design, so pasting one here is safe.</p></div>' +
+      '<button class="btn btn-primary btn-block" type="submit" id="auth-submit">Connect database</button>' +
+      '</form>' +
+      '<div class="auth-divider">or</div>' +
+      '<button class="btn btn-block" id="auth-skip">Continue without an account</button>' +
+      '<p class="auth-hint">Without a database, your habits stay in this browser only.</p>';
+  }
+
+  function formHtml(mode, notice) {
+    const isReg = mode === 'register';
+    return noticeHtml(notice) +
+      '<form class="auth-form" id="auth-form" novalidate>' +
+      '<div class="form-row"><label class="form-label" for="auth-email">Email</label>' +
+      '<input class="input" id="auth-email" type="email" autocomplete="email" placeholder="you@example.com"></div>' +
+      '<div class="form-row"><label class="form-label" for="auth-pass">Password</label>' +
+      '<input class="input" id="auth-pass" type="password" autocomplete="' + (isReg ? 'new-password' : 'current-password') + '" placeholder="' + (isReg ? 'At least 6 characters' : 'Your password') + '"></div>' +
+      (isReg ? '<div class="form-row"><label class="form-label" for="auth-pass2">Confirm password</label>' +
+        '<input class="input" id="auth-pass2" type="password" autocomplete="new-password" placeholder="Repeat it"></div>' : '') +
+      '<button class="btn btn-primary btn-block" type="submit" id="auth-submit">' + (isReg ? 'Create account' : 'Log in') + '</button>' +
+      '</form>' +
+      '<div class="auth-divider">or</div>' +
+      '<div class="auth-links">' +
+      '<button class="auth-link" id="auth-goto-other">' + (isReg ? 'Already have an account? Log in' : 'New here? Create an account') + '</button>' +
+      '<button class="auth-link" id="auth-disconnect">Use a different database</button>' +
+      '<button class="auth-link" id="auth-skip">Continue without an account</button>' +
+      '</div>';
+  }
+
+  function noticeHtml(notice) {
+    if (!notice) return '';
+    return '<div class="auth-notice">' + esc(notice) + '</div>';
+  }
+
+  // ---- behaviour -------------------------------------------------------
+
+  function bindConnect() {
+    const form = document.getElementById('auth-connect-form');
+    form.addEventListener('submit', function (e) {
+      e.preventDefault();
+      const url = document.getElementById('auth-url').value.trim();
+      const anon = document.getElementById('auth-anon').value.trim();
+      if (!url || !anon) { flash('Please enter both the project URL and the anon key.'); return; }
+      const btn = document.getElementById('auth-submit');
+      btn.disabled = true;
+      btn.textContent = 'Connecting…';
+      sb.configure(url, anon).then(function (ok) {
+        if (!ok) {
+          flash('Could not connect — check the URL and key, and your connection.');
+          btn.disabled = false;
+          btn.textContent = 'Connect database';
+          return;
+        }
+        // Configured now; reconsider() moves us to the sign-in state.
+      });
+    });
+    document.getElementById('auth-skip').addEventListener('click', function () {
+      try { localStorage.setItem(SEEN_KEY, '1'); } catch (err) { /* ignore */ }
+      hide();
+    });
+  }
+
+  function bindForm(mode) {
+    const form = document.getElementById('auth-form');
+    const isReg = mode === 'register';
+    form.addEventListener('submit', function (e) {
+      e.preventDefault();
+      const email = document.getElementById('auth-email').value.trim();
+      const pass = document.getElementById('auth-pass').value;
+      const btn = document.getElementById('auth-submit');
+      if (!email || !pass) { flash('Please enter your email and password.'); return; }
+      if (isReg && pass.length < 6) { flash('Password needs at least 6 characters.'); return; }
+      if (isReg && pass !== document.getElementById('auth-pass2').value) { flash('Passwords do not match.'); return; }
+      btn.disabled = true;
+      btn.textContent = isReg ? 'Creating…' : 'Logging in…';
+      const p = isReg ? sb.signUp(email, pass) : sb.signIn(email, pass);
+      p.then(function (res) {
+        if (res.error) {
+          flash(res.error.message || 'Something went wrong. Try again.');
+          btn.disabled = false;
+          btn.textContent = isReg ? 'Create account' : 'Log in';
+          return;
+        }
+        if (isReg && res.data && res.data.user && !res.data.session) {
+          // Email confirmation required.
+          flash('Check your inbox to confirm your account, then log in.');
+          btn.disabled = false;
+          btn.textContent = 'Create account';
+          render('login', 'Your account was created — confirm your email first.');
+          return;
+        }
+        // Signed in: the auth change event hides the screen and syncs.
+      }).catch(function () {
+        flash('Network error — please try again.');
+        btn.disabled = false;
+        btn.textContent = isReg ? 'Create account' : 'Log in';
+      });
+    });
+    document.getElementById('auth-goto-other').addEventListener('click', function () {
+      render(isReg ? 'login' : 'register');
+    });
+    document.getElementById('auth-disconnect').addEventListener('click', function () {
+      try { localStorage.removeItem(SEEN_KEY); } catch (err) { /* ignore */ }
+      sb.clearConfig();
+      render('connect', 'Database disconnected. You can connect a different project below.');
+    });
+    document.getElementById('auth-skip').addEventListener('click', function () {
+      hide(); // session-only: a configured project will ask again on next load
+    });
+  }
+
+  function flash(msg) {
+    let el = body.querySelector('.auth-notice');
+    if (!el) {
+      el = document.createElement('div');
+      el.className = 'auth-notice';
+      body.insertBefore(el, body.firstChild);
+    }
+    el.textContent = msg;
+    el.classList.add('auth-notice-error');
+  }
+
+  window.Steady = window.Steady || {};
+  window.Steady.components = window.Steady.components || {};
+  window.Steady.components.AuthScreen = {
+    init: init,
+    show: show,
+    hide: hide,
+    isVisible: function () { return visible; },
+  };
+})();
+/* ============================================================
+   Module: js/components/Topbar.js — brand, account state, theme toggle, actions.
    ============================================================ */
 (function () {
   'use strict';
 
   const store = window.Steady.store;
+  const sb = window.Steady.supabase || null;
+  const { esc } = window.Steady.dom;
 
   let themeBtn = null;
 
@@ -3698,6 +4393,7 @@ body.modal-open {
     }
     if (actions) {
       actions.innerHTML =
+        '<div id="account-chip"></div>' +
         '<button id="theme-toggle" class="icon-btn" aria-label="Toggle dark mode" title="Toggle theme"></button>' +
         '<button id="new-habit-btn" class="btn btn-primary">' + window.Steady.icons.plus + ' New habit</button>';
       themeBtn = document.getElementById('theme-toggle');
@@ -3709,6 +4405,38 @@ body.modal-open {
       document.getElementById('new-habit-btn').addEventListener('click', function () {
         window.Steady.components.HabitForm.open();
       });
+      renderAccount();
+      if (sb) sb.onChange(renderAccount);
+    }
+  }
+
+  // Reflects auth state: avatar chip (sign out on click) when signed in,
+  // a "Sign in" button when a project is configured, or a "Sync" button
+  // when the app is running local-only so sync stays discoverable.
+  function renderAccount() {
+    const holder = document.getElementById('account-chip');
+    if (!holder) return;
+    if (sb && sb.isAuthed()) {
+      const u = sb.getUser();
+      const email = (u && (u.email || '')) || 'Account';
+      const initial = String(email).charAt(0).toUpperCase() || '?';
+      holder.innerHTML = '<button id="account-btn" class="chip-user" title="' + esc(email) + ' — sign out">' + esc(initial) + '</button>';
+      document.getElementById('account-btn').addEventListener('click', function () {
+        sb.signOut();
+        window.Steady.toast.show('Signed out. Your local copy is safe.', { title: 'Bye for now' });
+      });
+    } else if (sb && sb.isLibLoaded() && sb.isConfigured()) {
+      holder.innerHTML = '<button id="sign-in-btn" class="btn btn-ghost">Sign in</button>';
+      document.getElementById('sign-in-btn').addEventListener('click', function () {
+        window.Steady.components.AuthScreen.show('login');
+      });
+    } else if (sb && sb.isLibLoaded()) {
+      holder.innerHTML = '<button id="sync-btn" class="btn btn-ghost">' + window.Steady.icons.calendar + ' Sync</button>';
+      document.getElementById('sync-btn').addEventListener('click', function () {
+        window.Steady.components.AuthScreen.show('connect');
+      });
+    } else {
+      holder.innerHTML = '';
     }
   }
 
@@ -3725,14 +4453,13 @@ body.modal-open {
 })();
 
 /* ============================================================
-   Module: js/main.js — bootstrap and wiring. Renders only after
-   the database has loaded (IndexedDB opens asynchronously), so
-   the first paint never shows stale or empty data.
+   Module: js/main.js — bootstrap and wiring, auth-gated rendering.
    ============================================================ */
 (function () {
   'use strict';
 
   const store = window.Steady.store;
+  const sb = window.Steady.supabase || null;
   const C = window.Steady.components;
 
   store.initTheme();
@@ -3752,9 +4479,14 @@ body.modal-open {
     const t = e.target;
     if (t && (t.tagName === 'INPUT' || t.tagName === 'TEXTAREA' || t.tagName === 'SELECT' || t.isContentEditable)) return;
     if (document.querySelector('.modal-overlay')) return;
+    if (document.querySelector('.auth-screen:not(.hidden)')) return;
     e.preventDefault();
     C.HabitForm.open();
   });
+
+  // Kick off the cloud layer (never blocks rendering — the lib is picked
+  // up whenever the async CDN script lands).
+  if (sb) sb.init();
 
   store.load().then(function () {
     C.Topbar.init();
@@ -3764,6 +4496,14 @@ body.modal-open {
     C.Heatmap.init(document.getElementById('heatmap'));
     C.WeekReview.init(document.getElementById('review'));
     renderAll();
+
+    // Sign-ins / restores re-sync; sign-outs re-gate the UI.
+    if (sb) sb.onChange(function () {
+      if (sb.isAuthed()) store.sync();
+    });
+
+    // Decides whether to show the welcome / sign-in screen.
+    C.AuthScreen.init();
   });
 })();
   </script>
