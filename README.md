@@ -1,6 +1,11 @@
 # Steady · Habit Tracker
 
-A clean, modern habit tracker with streaks, a GitHub-style heatmap, stats, and a weekly review. Zero dependencies — the whole app is a single self-contained `index.html` (CSS and JS inlined), so it runs by double-clicking the file, on any static host, or on GitHub Pages.
+[![Live](https://img.shields.io/badge/live-GitHub%20Pages-2ea44f)](https://nullbytex252.github.io/habit-tracker/)
+[![Zero dependencies](https://img.shields.io/badge/dependencies-zero-9cf)]()
+
+A clean, modern habit tracker with streaks, a GitHub-style heatmap, stats, and a weekly review. Built as a single self-contained HTML file — no build step, no server, no frameworks. Runs by double-clicking it, on any static host, or on GitHub Pages.
+
+**▶ Try it live: [nullbytex252.github.io/habit-tracker](https://nullbytex252.github.io/habit-tracker/)**
 
 ## Features
 
@@ -14,6 +19,10 @@ A clean, modern habit tracker with streaks, a GitHub-style heatmap, stats, and a
 - **Empty states** — friendly first-run prompts instead of blank screens
 - Keyboard shortcut: press `n` to add a habit
 
+## Screenshots
+
+> Coming soon — the dashboard shows today's checklist, stats, heatmap, and weekly review in one view.
+
 ## Data & database
 
 Habits and completion logs are **separate data models**, persisted to a real browser database:
@@ -23,7 +32,7 @@ Habits and completion logs are **separate data models**, persisted to a real bro
 | Habits | `habits` | `{ id, name, emoji, color, frequency, days, createdAt, order }` |
 | Completion log | `logs` | `{ id: "<habitId>::<date>", habitId, date, createdAt }` — one row per completion, indexed by `habitId` and `date` |
 
-The database layer lives in `js/db.js` (IndexedDB: versioned schema, transactions, indexes, queued writes) and is exposed as `window.Steady.db` — the `logs` model is already shaped to add per-entry notes, timestamps, and reminders later without touching the habit model.
+The database layer lives in `js/db.js` (IndexedDB: versioned schema, transactions, indexes, queued writes) and is exposed as `window.Steady.db`. The `logs` model is already shaped to add per-entry notes, timestamps, and reminders later without touching the habit model.
 
 - Data from the older localStorage version is **migrated automatically** on first run.
 - If IndexedDB is unavailable (very old browsers, strict private mode), the app falls back to localStorage — nothing breaks.
@@ -58,3 +67,15 @@ The runnable app is the self-contained `index.html`. The same code lives modular
 1. Create a repository on GitHub and push this folder to it.
 2. In the repo: **Settings → Pages → Source: Deploy from a branch → `main` → `/ (root)`**.
 3. Your app will be live at `https://<username>.github.io/<repo-name>/`.
+
+Every push to `main` redeploys automatically — there is no build step.
+
+## Roadmap
+
+- [x] Core tracking (habits, streaks, heatmap, stats)
+- [x] Weekly review + drag-to-reorder
+- [x] IndexedDB persistence with migration
+- [ ] Per-completion notes and reminders
+- [ ] Cross-device sync via a cloud backend (the `logs` schema is ready for it)
+- [ ] Installable PWA (manifest + service worker) — first step toward an Android app
+- [ ] Android app for the Play Store (PWA wrapper or Capacitor)
