@@ -25,6 +25,8 @@
           color: habit.color,
           frequency: habit.frequency,
           days: new Set(habit.days || []),
+          remind: !!habit.remind,
+          remindTime: habit.remindTime || '09:00',
         }
       : {
           name: '',
@@ -32,6 +34,8 @@
           color: store.PALETTE[store.habits.length % store.PALETTE.length],
           frequency: 'daily',
           days: new Set(),
+          remind: false,
+          remindTime: '09:00',
         };
     build();
   }
@@ -85,6 +89,14 @@
       '<div class="day-chips">' +
       DAYS.map(function (d) { return '<button type="button" class="day-chip" data-day="' + d.v + '">' + d.l + '</button>'; }).join('') +
       '</div><div class="days-error">Pick at least one day</div></div>' +
+      '<div class="form-row remind-row">' +
+      '<label class="form-label" for="hf-remind">Reminder <span class="form-hint">(Google Calendar)</span></label>' +
+      '<div class="remind-controls">' +
+      '<label class="switch"><input type="checkbox" id="hf-remind" aria-label="Remind me in Google Calendar"><span class="switch-track"></span></label>' +
+      '<input type="time" id="hf-remind-time" class="input input-time" aria-label="Reminder time">' +
+      '</div>' +
+      '<p class="form-hint">Syncs a recurring event to your Google Calendar and notifies you at that time. Connect Google Calendar in Sync first.</p>' +
+      '</div>' +
       meta +
       '</div>' +
       '<div class="modal-foot">' +
@@ -98,8 +110,12 @@
 
     const nameInput = ov.querySelector('#hf-name');
     const emojiInput = ov.querySelector('#hf-emoji');
+    const remindInput = ov.querySelector('#hf-remind');
+    const timeInput = ov.querySelector('#hf-remind-time');
     nameInput.value = formState.name;
     emojiInput.value = formState.emoji;
+    remindInput.checked = formState.remind;
+    timeInput.value = formState.remindTime;
     syncUI(ov);
 
     nameInput.focus();
@@ -134,6 +150,8 @@
 
     nameInput.addEventListener('input', function () { formState.name = nameInput.value; });
     emojiInput.addEventListener('input', function () { formState.emoji = emojiInput.value; });
+    remindInput.addEventListener('change', function () { formState.remind = remindInput.checked; syncUI(ov); });
+    timeInput.addEventListener('input', function () { formState.remindTime = timeInput.value; });
     nameInput.addEventListener('keydown', function (e) { if (e.key === 'Enter') { e.preventDefault(); submit(); } });
     emojiInput.addEventListener('keydown', function (e) { if (e.key === 'Enter') { e.preventDefault(); submit(); } });
     ov.addEventListener('keydown', function (e) {
@@ -163,6 +181,8 @@
     ov.querySelectorAll('.day-chip').forEach(function (c) {
       c.classList.toggle('is-on', formState.days.has(Number(c.dataset.day)));
     });
+    const remindRow = ov.querySelector('.remind-row');
+    if (remindRow) remindRow.classList.toggle('has-remind', formState.remind);
   }
 
   function submit() {
@@ -190,6 +210,8 @@
       color: formState.color,
       frequency: formState.frequency,
       days: Array.from(formState.days),
+      remind: formState.remind,
+      remindTime: formState.remindTime,
     };
     if (editingId) {
       store.updateHabit(editingId, patch);

@@ -15,6 +15,7 @@ A clean, modern habit tracker with streaks, a GitHub-style heatmap, stats, and a
 - **Stats** — completion rate (week/month), best streak, most consistent habit, 14-day chart
 - **Weekly review** — completion %, best day, sparkline, and a positively-framed closing line
 - **Edit / delete / reorder** — kebab menu per habit, confirm dialog, drag to reorder
+- **Google Calendar reminders** — connect a Google account, flip the reminder switch on a habit, and Steady mirrors it as a recurring calendar event that notifies you at the set time (plus in-app browser notifications while the app is open)
 - **Light/dark mode** — follows system preference, manually toggleable, persisted
 - **Empty states** — friendly first-run prompts instead of blank screens
 - Keyboard shortcut: press `n` to add a habit
@@ -29,7 +30,7 @@ Habits and completion logs are **separate data models**, persisted to a real bro
 
 | Model | Object store | Shape |
 |-------|-------------|-------|
-| Habits | `habits` | `{ id, name, emoji, color, frequency, days, createdAt, order }` |
+| Habits | `habits` | `{ id, name, emoji, color, frequency, days, remind, remindTime, gcalEventId, createdAt, order }` |
 | Completion log | `logs` | `{ id: "<habitId>::<date>", habitId, date, createdAt }` — one row per completion, indexed by `habitId` and `date` |
 
 The database layer lives in `js/db.js` (IndexedDB: versioned schema, transactions, indexes, queued writes) and is exposed as `window.Steady.db`. The `logs` model is already shaped to add per-entry notes, timestamps, and reminders later without touching the habit model.
@@ -59,6 +60,9 @@ create table if not exists public.habits (
   color text not null default '#5b9a78',
   frequency text not null default 'daily',
   days text[],
+  remind boolean not null default false,
+  remind_time text not null default '09:00',
+  gcal_event_id text,
   created_at timestamptz not null default now(),
   "order" integer not null default 0
 );
@@ -88,6 +92,14 @@ create policy "own logs" on public.logs
 ```
 
 > **Note:** email confirmation is on by default — new users get a confirmation email before they can sign in. You can also enable password recovery in **Authentication → Providers → Email**.
+>
+> **Already created the tables before reminders existed?** Just add the three new columns:
+>
+> ```sql
+> alter table public.habits add column if not exists remind boolean not null default false;
+> alter table public.habits add column if not exists remind_time text not null default '09:00';
+> alter table public.habits add column if not exists gcal_event_id text;
+> ```
 
 ### 2. Connect in the app
 
@@ -99,6 +111,36 @@ On the welcome screen (or via the **Sync** button in the top bar): paste your pr
 - On sign-in, the cloud copy is pulled into the local database (on a brand-new project, your local data is pushed up first).
 - Data is never shared between accounts: RLS scopes every row to its owner.
 - Signing out keeps your local copy intact; the **avatar chip** in the top bar signs you out.
+
+## Google Calendar reminders (optional)
+
+Beyond cloud sync, Steady can mirror habits into your Google Calendar as recurring events that **notify you at the set time on the right days** — on your phone, desktop, or by email, even when the app is closed. While the app is open, it can also fire browser notifications.
+
+### 1. Create an OAuth Client ID (free, ~3 minutes)
+
+1. Go to [console.cloud.google.com](https://console.cloud.google.com) and create (or pick) a project.
+2. **APIs & Services → Credentials → Create credentials → OAuth client ID** → type **Web application**.
+3. Under **Authorized JavaScript origins**, add **exactly the origin you'll run the app from** — for the live site that's `https://nullbytex252.github.io`, and for local testing `http://localhost:8000` (matching whatever port you use). You can add several.
+4. Under **Authorized redirect URIs**, leave it empty (this flow uses a popup).
+5. Copy the **Client ID** (something like `xxxxxxx-xxxxxxxx.apps.googleusercontent.com`).
+
+> No billing, no API keys, and no other configuration needed — the Calendar API works through your OAuth consent.
+
+### 2. Connect in the app
+
+1. Open the **Sync** screen (top bar).
+2. In the **Google Calendar** card, paste your Client ID and hit **Save client ID**.
+3. Click **Connect Google Calendar** and approve the Google consent popup.
+
+### 3. Turn reminders on per habit
+
+In **New habit** (or **Edit**): flip the **Reminder** switch and pick a time. The habit is synced as a recurring event — daily, or on the exact weekdays you scheduled. Switch the reminder off (or delete the habit) and the event is removed from your calendar automatically.
+
+Notes:
+
+- Events are created in your primary calendar with a popup reminder at the event time. Notifications are delivered by **Google Calendar** (phone app push, email, desktop) using your account's notification settings.
+- The in-app browser notification needs permission — the card shows **Enable browser notifications**.
+- Google data stays between you and Google; Steady never sees your calendar. The token lives in your browser.
 
 ## Run it
 
@@ -120,6 +162,8 @@ The runnable app is the self-contained `index.html`. The same code lives modular
 |------|---------|
 | `js/db.js` | IndexedDB database layer (stores, transactions, indexes) |
 | `js/supabase.js` | Optional cloud layer — Supabase auth + Postgres sync |
+| `js/googleCalendar.js` | Optional Google Calendar sync — OAuth via Google Identity Services + Calendar API |
+| `js/notifications.js` | In-app browser notifications for reminder times |
 | `js/state.js` | In-memory store; routes writes to Supabase (when signed in) or IndexedDB (local) |
 | `js/dates.js` / `js/streaks.js` | Date keys, streak math, milestones |
 | `js/components/` | `HabitCard`, `HabitList`, `StreakBadge`, `TodaySection`, `Heatmap`, `StatsPanel`, `WeekReview`, `HabitFormModal`, `AuthScreen`, `Topbar` |
@@ -139,6 +183,7 @@ Every push to `main` redeploys automatically — there is no build step.
 - [x] Weekly review + drag-to-reorder
 - [x] IndexedDB persistence with migration
 - [x] Accounts + cross-device sync via Supabase (auth, RLS-protected tables)
-- [ ] Per-completion notes and reminders
+- [x] Google Calendar reminders (recurring events + notifications)
+- [ ] Per-completion notes
 - [ ] Installable PWA (manifest + service worker) — first step toward an Android app
 - [ ] Android app for the Play Store (PWA wrapper or Capacitor)

@@ -19,6 +19,7 @@
   const S = window.Steady.streaks;
   const db = window.Steady.db || null;
   const sb = window.Steady.supabase || null;
+  const G = window.Steady.google || null;
 
   const LEGACY_KEY = 'steady.data.v1';
   const THEME_KEY = 'steady.theme';
@@ -102,6 +103,27 @@
     applyHabits(legacy.habits);
     applyLogsFromObject(legacy.completions);
   }
+
+  function getHabit(id) {
+    return habits.find(function (h) { return h.id === id; });
+  }
+
+  // Push a habit's recurring event to Google Calendar (create or update).
+  function syncToCalendar(list) {
+    if (!G || !G.isConnected()) return;
+    G.syncHabits(list || habits).catch(function (e) {
+      console.warn('Calendar sync failed', e);
+    });
+  }
+
+  // Save the Google event id a habit was just given so later edits and
+  // deletes can target the same event.
+  if (G) G.onPersist(function (habitId, eventId) {
+    const h = getHabit(habitId);
+    if (!h) return;
+    h.gcalEventId = eventId;
+    write(function (t) { t.putHabit(h); });
+  });
 
   // Move a legacy localStorage payload into the database, then drop the
   // legacy key so stale copies never shadow newer data.
@@ -239,12 +261,16 @@
       color: data.color || PALETTE[habits.length % PALETTE.length],
       frequency: data.frequency === 'weekly' ? 'weekly' : 'daily',
       days: data.frequency === 'weekly' ? Array.from(data.days || []) : null,
+      remind: !!data.remind,
+      remindTime: /^\d{2}:\d{2}$/.test(String(data.remindTime || '')) ? data.remindTime : '09:00',
+      gcalEventId: null,
       createdAt: new Date().toISOString(),
       order: habits.length,
     };
     habits.push(habit);
     write(function (t) { t.putHabit(habit); });
     emit();
+    if (habit.remind) syncToCalendar([habit]);
     return habit;
   }
 
@@ -258,15 +284,34 @@
       habit.frequency = patch.frequency === 'weekly' ? 'weekly' : 'daily';
       habit.days = patch.frequency === 'weekly' ? Array.from(patch.days || []) : null;
     }
+    if (patch.remind != null) habit.remind = !!patch.remind;
+    if (patch.remindTime != null && /^\d{2}:\d{2}$/.test(String(patch.remindTime))) {
+      habit.remindTime = patch.remindTime;
+    }
     write(function (t) { t.putHabit(habit); });
     emit();
+    // Keep Google Calendar in step with the edited habit.
+    if (habit.remind) {
+      syncToCalendar([habit]);
+    } else if (habit.gcalEventId) {
+      const ev = habit.gcalEventId;
+      habit.gcalEventId = null;
+      write(function (t) { t.putHabit(habit); });
+      if (G && G.isConnected()) {
+        G.deleteEvent(ev).catch(function (e) { console.warn('Could not remove the calendar event', e); });
+      }
+    }
   }
 
   function deleteHabit(id) {
+    const habit = getHabit(id);
     habits = habits.filter(function (h) { return h.id !== id; });
     completions.delete(id);
     write(function (t) { t.deleteHabitWithLogs(id); });
     emit();
+    if (habit && habit.gcalEventId && G && G.isConnected()) {
+      G.deleteEvent(habit.gcalEventId).catch(function (e) { console.warn('Could not remove the calendar event', e); });
+    }
   }
 
   function reorderHabits(ids) {
@@ -381,7 +426,7 @@
     reorderHabits: reorderHabits,
     toggleCompletion: toggleCompletion,
     isCelebrating: isCelebrating,
-    getHabit: function (id) { return habits.find(function (h) { return h.id === id; }); },
+    getHabit: getHabit,
     initTheme: initTheme,
     setTheme: setTheme,
     getTheme: getTheme,

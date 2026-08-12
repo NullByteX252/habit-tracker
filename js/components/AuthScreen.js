@@ -12,6 +12,8 @@
   'use strict';
 
   const sb = window.Steady.supabase || null;
+  const G = window.Steady.google || null;
+  const N = window.Steady.notifications || null;
   const { esc } = window.Steady.dom;
   const SEEN_KEY = 'steady.auth.seen';
 
@@ -27,6 +29,10 @@
     const brand = document.getElementById('auth-brand');
     if (brand) brand.innerHTML = '<span class="brand-mark">' + window.Steady.icons.sprout + '</span><span class="brand-name">steady</span>';
     if (sb) sb.onChange(reconsider);
+    if (G) G.onChange(function () {
+      // Only refresh the Google card so a half-typed form is never wiped.
+      if (visible) renderGoogle();
+    });
     reconsider();
   }
 
@@ -57,6 +63,10 @@
     render(mode || (sb && sb.isConfigured() ? 'login' : 'connect'), newNotice);
   }
 
+  function gcalHtml() {
+    return '<div id="gcal-card" class="gcal-card"></div>';
+  }
+
   function hide() {
     visible = false;
     if (screen) screen.classList.add('hidden');
@@ -73,20 +83,21 @@
 
     if (mode === 'connect') {
       if (title) title.textContent = 'Sync across your devices';
-      if (sub) sub.textContent = 'Steady works locally by default. Connect a free Supabase project to back up your habits and follow you anywhere.';
-      body.innerHTML = connectHtml(notice);
+      if (sub) sub.textContent = 'Steady works locally by default. Connect a free Supabase project to back up your habits and follow you anywhere — and link Google Calendar for reminders.';
+      body.innerHTML = connectHtml(notice) + gcalHtml();
       bindConnect();
     } else if (mode === 'register') {
       if (title) title.textContent = 'Create your account';
       if (sub) sub.textContent = 'A few seconds, then your habits sync everywhere you sign in.';
-      body.innerHTML = formHtml('register', notice);
+      body.innerHTML = formHtml('register', notice) + gcalHtml();
       bindForm('register');
     } else {
       if (title) title.textContent = 'Welcome back';
       if (sub) sub.textContent = 'Log in to pull your habits from the cloud.';
-      body.innerHTML = formHtml('login', notice);
+      body.innerHTML = formHtml('login', notice) + gcalHtml();
       bindForm('login');
     }
+    renderGoogle();
   }
 
   function connectHtml(notice) {
@@ -203,6 +214,116 @@
     });
     document.getElementById('auth-skip').addEventListener('click', function () {
       hide(); // session-only: a configured project will ask again on next load
+    });
+  }
+
+  // ---- Google Calendar card -------------------------------------------
+
+  function renderGoogle() {
+    const card = document.getElementById('gcal-card');
+    if (!card) return;
+    if (!G) { card.innerHTML = ''; return; }
+    if (!G.isLibLoaded()) {
+      card.innerHTML =
+        '<div class="gcal-head"><span class="gcal-g">G</span>' +
+        '<div class="gcal-title"><strong>Google Calendar</strong><span class="gcal-status">library loading…</span></div></div>';
+      return;
+    }
+    if (!G.isConfigured()) {
+      card.innerHTML =
+        '<div class="gcal-head"><span class="gcal-g">G</span>' +
+        '<div class="gcal-title"><strong>Google Calendar reminders</strong><span class="gcal-status">not connected</span></div></div>' +
+        '<form class="auth-form" id="gcal-config-form" novalidate>' +
+        '<div class="form-row"><label class="form-label" for="gcal-client-id">Google Client ID</label>' +
+        '<input class="input" id="gcal-client-id" type="text" placeholder="xxxxxxxx.apps.googleusercontent.com" autocomplete="off">' +
+        '<p class="auth-hint">Create one free in Google Cloud Console → APIs &amp; Services → Credentials → OAuth client (Web application), and add this site to <strong>Authorized JavaScript origins</strong>. It is public by design.</p></div>' +
+        '<button class="btn btn-block" type="submit" id="gcal-save">Save client ID</button>' +
+        '</form>' +
+        '<p class="auth-hint">Connect once, then habits with reminders on are mirrored as recurring calendar events that notify you.</p>';
+      bindGcalConfig();
+      return;
+    }
+    if (!G.isConnected()) {
+      card.innerHTML =
+        '<div class="gcal-head"><span class="gcal-g">G</span>' +
+        '<div class="gcal-title"><strong>Google Calendar reminders</strong><span class="gcal-status">not connected</span></div></div>' +
+        '<button class="btn btn-block" id="gcal-connect">Connect Google Calendar</button>' +
+        '<button class="gcal-link" id="gcal-change">Use a different client ID</button>';
+      bindGcalConnect();
+      return;
+    }
+    // Connected.
+    const notifyLabel = N && N.isSupported()
+      ? (N.permission() === 'granted' ? 'Browser notifications: on' : 'Enable browser notifications')
+      : '';
+    card.innerHTML =
+      '<div class="gcal-head"><span class="gcal-g">G</span>' +
+      '<div class="gcal-title"><strong>Google Calendar reminders</strong><span class="gcal-status gcal-ok">connected</span></div></div>' +
+      '<p class="auth-hint">Habits with reminders on are synced as recurring events. Google Calendar notifies you at the set time on your scheduled days — even when the app is closed.</p>' +
+      '<div class="gcal-actions">' +
+      '<button class="btn btn-block" id="gcal-sync-now">Sync habits now</button>' +
+      (notifyLabel ? '<button class="btn btn-ghost btn-block" id="gcal-notify">' + notifyLabel + '</button>' : '') +
+      '<button class="gcal-link" id="gcal-disconnect">Disconnect Google Calendar</button>' +
+      '</div>';
+    bindGcalConnected(notifyLabel);
+  }
+
+  function bindGcalConfig() {
+    const form = document.getElementById('gcal-config-form');
+    if (!form) return;
+    form.addEventListener('submit', function (e) {
+      e.preventDefault();
+      const id = document.getElementById('gcal-client-id').value.trim();
+      if (!id) return;
+      G.configure(id).then(function (ok) {
+        if (ok) renderGoogle();
+      });
+    });
+  }
+
+  function bindGcalConnect() {
+    const btn = document.getElementById('gcal-connect');
+    if (!btn) return;
+    btn.addEventListener('click', function () {
+      btn.disabled = true;
+      btn.textContent = 'Connecting…';
+      G.connect().then(function () {
+        window.Steady.toast.show('Google Calendar connected — syncing your habits.', { type: 'success', title: 'Connected' });
+        G.syncHabits(window.Steady.store.habits).then(function (r) {
+          if (r && (r.created || r.updated)) {
+            window.Steady.toast.show('Created ' + r.created + ', updated ' + r.updated + ' calendar event(s).', { type: 'info', title: 'Synced' });
+          }
+        }).catch(function () { /* silent — logged upstream */ });
+      }).catch(function (err) {
+        btn.disabled = false;
+        btn.textContent = 'Connect Google Calendar';
+        window.Steady.toast.show(err && err.message ? err.message : 'Could not connect Google Calendar.', { type: 'danger', title: 'Google sign-in' });
+      });
+    });
+    const change = document.getElementById('gcal-change');
+    if (change) change.addEventListener('click', function () { G.clearConfig(); renderGoogle(); });
+  }
+
+  function bindGcalConnected(notifyLabel) {
+    const sync = document.getElementById('gcal-sync-now');
+    if (sync) sync.addEventListener('click', function () {
+      sync.disabled = true;
+      G.syncHabits(window.Steady.store.habits).then(function (r) {
+        window.Steady.toast.show('Synced — ' + (r.created || 0) + ' created, ' + (r.updated || 0) + ' updated.', { type: 'success', title: 'Calendar synced' });
+        sync.disabled = false;
+      }).catch(function () { sync.disabled = false; });
+    });
+    const notify = document.getElementById('gcal-notify');
+    if (notify && notifyLabel && notifyLabel.indexOf('Enable') === 0) {
+      notify.addEventListener('click', function () {
+        if (!N) return;
+        N.request().then(function () { renderGoogle(); });
+      });
+    }
+    const disc = document.getElementById('gcal-disconnect');
+    if (disc) disc.addEventListener('click', function () {
+      G.disconnect();
+      window.Steady.toast.show('Google Calendar disconnected.', { type: 'info', title: 'Disconnected' });
     });
   }
 

@@ -168,6 +168,9 @@
       days: h.days || null,
       created_at: h.createdAt || new Date().toISOString(),
       order: h.order || 0,
+      remind: !!h.remind,
+      remind_time: h.remindTime || '09:00',
+      gcal_event_id: h.gcalEventId || null,
     };
   }
 
@@ -181,6 +184,9 @@
       days: Array.isArray(r.days) ? r.days : null,
       createdAt: r.created_at,
       order: r.order || 0,
+      remind: !!r.remind,
+      remindTime: r.remind_time || '09:00',
+      gcalEventId: r.gcal_event_id || null,
     };
   }
 

@@ -5,6 +5,7 @@
 
   const store = window.Steady.store;
   const sb = window.Steady.supabase || null;
+  const G = window.Steady.google || null;
   const { esc } = window.Steady.dom;
 
   let themeBtn = null;
@@ -33,37 +34,51 @@
       });
       renderAccount();
       if (sb) sb.onChange(renderAccount);
+      if (G) G.onChange(renderAccount);
     }
   }
 
-  // Reflects auth state: avatar chip (sign out on click) when signed in,
+  // Reflects account state: a calendar chip when Google Calendar is
+  // connected, then the avatar chip (sign out on click) when signed in,
   // a "Sign in" button when a project is configured, or a "Sync" button
   // when the app is running local-only so sync stays discoverable.
   function renderAccount() {
     const holder = document.getElementById('account-chip');
     if (!holder) return;
+    const parts = [];
+    const binds = [];
+    if (G && G.isConnected()) {
+      parts.push('<button id="gcal-chip" class="chip-icon" title="Google Calendar connected — manage in Sync" aria-label="Google Calendar connected">' + window.Steady.icons.calendar + '</button>');
+      binds.push('gcal-chip');
+    }
     if (sb && sb.isAuthed()) {
       const u = sb.getUser();
       const email = (u && (u.email || '')) || 'Account';
       const initial = String(email).charAt(0).toUpperCase() || '?';
-      holder.innerHTML = '<button id="account-btn" class="chip-user" title="' + esc(email) + ' — sign out">' + esc(initial) + '</button>';
-      document.getElementById('account-btn').addEventListener('click', function () {
-        sb.signOut();
-        window.Steady.toast.show('Signed out. Your local copy is safe.', { title: 'Bye for now' });
-      });
+      parts.push('<button id="account-btn" class="chip-user" title="' + esc(email) + ' — sign out">' + esc(initial) + '</button>');
+      binds.push('account-btn');
     } else if (sb && sb.isLibLoaded() && sb.isConfigured()) {
-      holder.innerHTML = '<button id="sign-in-btn" class="btn btn-ghost">Sign in</button>';
-      document.getElementById('sign-in-btn').addEventListener('click', function () {
-        window.Steady.components.AuthScreen.show('login');
-      });
+      parts.push('<button id="sign-in-btn" class="btn btn-ghost">Sign in</button>');
+      binds.push('sign-in-btn');
     } else if (sb && sb.isLibLoaded()) {
-      holder.innerHTML = '<button id="sync-btn" class="btn btn-ghost">' + window.Steady.icons.calendar + ' Sync</button>';
-      document.getElementById('sync-btn').addEventListener('click', function () {
-        window.Steady.components.AuthScreen.show('connect');
-      });
-    } else {
-      holder.innerHTML = '';
+      parts.push('<button id="sync-btn" class="btn btn-ghost">' + window.Steady.icons.calendar + ' Sync</button>');
+      binds.push('sync-btn');
     }
+    holder.innerHTML = parts.join('');
+    binds.forEach(function (id) {
+      const btn = document.getElementById(id);
+      if (!btn) return;
+      if (id === 'account-btn') {
+        btn.addEventListener('click', function () {
+          sb.signOut();
+          window.Steady.toast.show('Signed out. Your local copy is safe.', { title: 'Bye for now' });
+        });
+      } else {
+        btn.addEventListener('click', function () {
+          window.Steady.components.AuthScreen.show('connect');
+        });
+      }
+    });
   }
 
   function updateThemeIcon() {

@@ -17,9 +17,11 @@
   <title>Steady · Habit Tracker</title>
   <meta name="description" content="A calm habit tracker — small steps, every day.">
   <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'%3E%3Ctext y='.9em' font-size='90'%3E%F0%9F%8C%B1%3C/text%3E%3C/svg%3E">
-  <!-- Optional cloud layer: Supabase SDK (auth + Postgres sync). Loaded
-       async; if it cannot be fetched the app stays local-only. -->
+  <!-- Optional cloud layers (loaded async; the app stays local-only if
+       they cannot be fetched): Supabase SDK (auth + Postgres sync) and
+       Google Identity Services (Google Calendar reminders). -->
   <script async src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2/dist/umd/supabase.min.js"></script>
+  <script async src="https://accounts.google.com/gsi/client"></script>
   <style>
 /* ============================================================
    Steady — habit tracker design system
@@ -1870,6 +1872,177 @@ body.modal-open {
   text-align: center;
   color: var(--text-3);
 }
+
+.auth-btn:disabled {
+  opacity: 0.6;
+  cursor: wait;
+}
+
+/* ---------- Google Calendar card ---------- */
+
+.gcal-card {
+  margin-top: 24px;
+  border-top: 1px dashed var(--border-strong);
+  padding-top: 18px;
+}
+
+.gcal-head {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin-bottom: 10px;
+}
+
+.gcal-g {
+  width: 30px;
+  height: 30px;
+  border-radius: 50%;
+  background: #ffffff;
+  color: #4285f4;
+  font-weight: 700;
+  font-size: 16px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  box-shadow: var(--shadow-sm);
+  border: 1px solid var(--border);
+}
+
+.gcal-title {
+  display: flex;
+  flex-direction: column;
+  line-height: 1.3;
+  font-size: 14px;
+}
+
+.gcal-title strong {
+  font-weight: 600;
+}
+
+.gcal-status {
+  font-size: 12px;
+  color: var(--text-3);
+}
+
+.gcal-status.gcal-ok {
+  color: var(--primary);
+}
+
+.gcal-actions {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  margin-top: 6px;
+}
+
+.gcal-link {
+  background: none;
+  border: none;
+  padding: 0;
+  cursor: pointer;
+  font-size: 12.5px;
+  color: var(--text-3);
+  text-decoration: underline;
+  text-underline-offset: 3px;
+  margin-top: 8px;
+}
+
+.gcal-link:hover {
+  color: var(--text-2);
+}
+
+/* ---------- reminder switch + time picker (habit form) ---------- */
+
+.remind-controls {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+}
+
+.switch {
+  position: relative;
+  display: inline-flex;
+}
+
+.switch input {
+  position: absolute;
+  opacity: 0;
+  width: 100%;
+  height: 100%;
+  margin: 0;
+  cursor: pointer;
+}
+
+.switch-track {
+  width: 44px;
+  height: 25px;
+  border-radius: 999px;
+  background: var(--border-strong);
+  transition: background-color 0.18s ease;
+  position: relative;
+  display: inline-block;
+}
+
+.switch-track::after {
+  content: '';
+  position: absolute;
+  top: 2.5px;
+  left: 3px;
+  width: 20px;
+  height: 20px;
+  border-radius: 50%;
+  background: #ffffff;
+  box-shadow: var(--shadow-sm);
+  transition: transform 0.18s ease;
+}
+
+.switch input:checked + .switch-track {
+  background: var(--primary);
+}
+
+.switch input:checked + .switch-track::after {
+  transform: translateX(18px);
+}
+
+.switch input:focus-visible + .switch-track {
+  outline: var(--focus-outline);
+  outline-offset: 2px;
+}
+
+.input-time {
+  width: 128px;
+}
+
+.remind-row:not(.has-remind) .input-time {
+  display: none;
+}
+
+/* ---------- topbar calendar chip ---------- */
+
+.chip-icon {
+  width: 36px;
+  height: 36px;
+  border-radius: 50%;
+  border: 1px solid var(--border);
+  background: var(--surface);
+  color: var(--primary);
+  cursor: pointer;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  transition: transform 0.15s ease, box-shadow 0.15s ease, border-color 0.15s ease;
+}
+
+.chip-icon:hover {
+  transform: translateY(-1px);
+  box-shadow: var(--shadow-sm);
+  border-color: var(--border-strong);
+}
+
+.chip-icon svg {
+  width: 17px;
+  height: 17px;
+}
   </style>
 </head>
 <body>
@@ -1903,7 +2076,7 @@ body.modal-open {
   </main>
 
   <footer class="footer container">
-    <p>Made with 🌱 · local-first, syncs to your own Supabase project when connected</p>
+    <p>Made with 🌱 · local-first, syncs to your Supabase project and Google Calendar when connected</p>
   </footer>
 
   <div id="modal-root"></div>
@@ -2452,6 +2625,9 @@ body.modal-open {
       days: h.days || null,
       created_at: h.createdAt || new Date().toISOString(),
       order: h.order || 0,
+      remind: !!h.remind,
+      remind_time: h.remindTime || '09:00',
+      gcal_event_id: h.gcalEventId || null,
     };
   }
 
@@ -2465,6 +2641,9 @@ body.modal-open {
       days: Array.isArray(r.days) ? r.days : null,
       createdAt: r.created_at,
       order: r.order || 0,
+      remind: !!r.remind,
+      remindTime: r.remind_time || '09:00',
+      gcalEventId: r.gcal_event_id || null,
     };
   }
 
@@ -2538,6 +2717,415 @@ body.modal-open {
     },
   };
 })();
+
+/* ============================================================
+   Module: js/googleCalendar.js — Google Calendar sync (OAuth + Calendar API).
+   ============================================================ */
+(function () {
+  'use strict';
+
+  const CONFIG_KEY = 'steady.gcal.config';
+  const CONNECTED_KEY = 'steady.gcal.connected';
+  const SCOPES = 'https://www.googleapis.com/auth/calendar.events';
+  const API = 'https://www.googleapis.com/calendar/v3';
+  const DAY_CODES = ['SU', 'MO', 'TU', 'WE', 'TH', 'FR', 'SA'];
+
+  let config = null;        // { clientId }
+  let tokenClient = null;
+  let accessToken = null;
+  let tokenExpires = 0;
+  let libLoaded = false;
+  let connected = false;
+  let pendingResolve = null;
+  let pendingReject = null;
+  const listeners = new Set();
+  let persistFn = null;     // callback(habitId, eventId) — store saves the id
+
+  // ---- helpers ---------------------------------------------------------
+
+  function emit() {
+    listeners.forEach(function (fn) {
+      try { fn(); } catch (e) { console.error(e); }
+    });
+  }
+
+  function gis() {
+    return window.google && window.google.accounts && window.google.accounts.oauth2
+      ? window.google.accounts.oauth2 : null;
+  }
+
+  function loadConfig() {
+    try {
+      const raw = localStorage.getItem(CONFIG_KEY);
+      if (raw) {
+        const c = JSON.parse(raw);
+        if (c && typeof c.clientId === 'string' && c.clientId.trim()) {
+          config = { clientId: c.clientId.trim() };
+        }
+      }
+    } catch (e) { /* ignore */ }
+    try { connected = localStorage.getItem(CONNECTED_KEY) === '1'; } catch (e) { connected = false; }
+  }
+
+  function waitForLib(timeoutMs) {
+    if (gis()) return Promise.resolve();
+    return new Promise(function (resolve) {
+      const start = Date.now();
+      const timer = setInterval(function () {
+        if (gis() || Date.now() - start > timeoutMs) {
+          clearInterval(timer);
+          resolve();
+        }
+      }, 100);
+    });
+  }
+
+  // Boot the layer: pick up config and the CDN library whenever it lands.
+  function init() {
+    loadConfig();
+    waitForLib(3000).then(function () {
+      libLoaded = !!gis();
+      if (libLoaded) emit();
+    });
+    if (!gis()) {
+      const watcher = setInterval(function () {
+        if (gis()) {
+          clearInterval(watcher);
+          libLoaded = true;
+          emit();
+        }
+      }, 1000);
+      setTimeout(function () { clearInterval(watcher); }, 30000);
+    }
+  }
+
+  // Save a Google Client ID. Resolves true when accepted.
+  function configure(clientId) {
+    const clean = String(clientId || '').trim();
+    if (!clean) return Promise.resolve(false);
+    try { localStorage.setItem(CONFIG_KEY, JSON.stringify({ clientId: clean })); } catch (e) { /* ignore */ }
+    config = { clientId: clean };
+    connected = false;
+    accessToken = null;
+    tokenExpires = 0;
+    tokenClient = null;
+    try { localStorage.removeItem(CONNECTED_KEY); } catch (e) { /* ignore */ }
+    emit();
+    return Promise.resolve(true);
+  }
+
+  function clearConfig() {
+    try { localStorage.removeItem(CONFIG_KEY); } catch (e) { /* ignore */ }
+    config = null;
+    connected = false;
+    accessToken = null;
+    tokenExpires = 0;
+    tokenClient = null;
+    try { localStorage.removeItem(CONNECTED_KEY); } catch (e) { /* ignore */ }
+    emit();
+  }
+
+  function makeTokenClient() {
+    const o = gis();
+    if (!o || !config) return null;
+    return o.initTokenClient({
+      client_id: config.clientId,
+      scope: SCOPES,
+      callback: function (res) {
+        if (res && res.error) {
+          // A hard failure (e.g. invalid client id) means not connected.
+          connected = false;
+          try { localStorage.removeItem(CONNECTED_KEY); } catch (e) { /* ignore */ }
+          emit();
+          if (pendingReject) pendingReject(new Error(res.error_description || res.error || 'Google sign-in failed.'));
+          pendingResolve = null; pendingReject = null;
+          return;
+        }
+        if (res && res.access_token) {
+          accessToken = res.access_token;
+          tokenExpires = res.expires_in ? Date.now() + res.expires_in * 1000 : 0;
+          connected = true;
+          try { localStorage.setItem(CONNECTED_KEY, '1'); } catch (e) { /* ignore */ }
+          emit();
+          if (pendingResolve) pendingResolve();
+        }
+        pendingResolve = null; pendingReject = null;
+      },
+    });
+  }
+
+  // Ask the user to connect. Must be called from a user gesture (the
+  // Google consent popup counts as one, so a button click is perfect).
+  // A timeout guards against popup blockers and abandoned windows so the
+  // UI always recovers instead of hanging on "Connecting…".
+  function connect() {
+    if (!libLoaded) return Promise.reject(new Error('The Google library is still loading — try again in a moment.'));
+    if (!config) return Promise.reject(new Error('No Google Client ID configured yet.'));
+    if (connected && accessToken) return Promise.resolve();
+    return new Promise(function (resolve, reject) {
+      let settled = false;
+      let timer = null;
+      const finish = function (fn, arg) {
+        if (settled) return;
+        settled = true;
+        if (timer) clearTimeout(timer);
+        fn(arg);
+      };
+      try {
+        if (!tokenClient) tokenClient = makeTokenClient();
+        if (!tokenClient) { finish(reject, new Error('Could not start Google sign-in.')); return; }
+        pendingResolve = function () { finish(resolve); };
+        pendingReject = function (e) { finish(reject, e); };
+        timer = setTimeout(function () {
+          pendingResolve = null;
+          pendingReject = null;
+          finish(reject, new Error('The Google sign-in window did not complete — it may have been blocked. Please try again.'));
+        }, 40000);
+        tokenClient.requestAccessToken();
+      } catch (e) {
+        finish(reject, new Error('Google sign-in failed: ' + (e && e.message ? e.message : e)));
+      }
+    });
+  }
+
+  function disconnect() {
+    const done = function () {
+      accessToken = null;
+      tokenExpires = 0;
+      connected = false;
+      tokenClient = null;
+      try { localStorage.removeItem(CONNECTED_KEY); } catch (e) { /* ignore */ }
+      emit();
+    };
+    if (accessToken && gis()) {
+      try { gis().revoke(accessToken, done); return; } catch (e) { /* fall through */ }
+    }
+    done();
+  }
+
+  // Make sure we have a fresh access token; refreshes silently when the
+  // user's grant is still valid.
+  function ensureToken() {
+    if (accessToken && (!tokenExpires || Date.now() < tokenExpires - 60000)) {
+      return Promise.resolve(accessToken);
+    }
+    if (!config || !libLoaded) return Promise.reject(new Error('Google Calendar is not connected.'));
+    return new Promise(function (resolve, reject) {
+      try {
+        if (!tokenClient) tokenClient = makeTokenClient();
+        if (!tokenClient) { reject(new Error('Google Calendar is not connected.')); return; }
+        pendingResolve = function () { resolve(accessToken); };
+        pendingReject = reject;
+        tokenClient.requestAccessToken({ prompt: '' });
+      } catch (e) {
+        reject(new Error('Could not refresh Google access: ' + (e && e.message ? e.message : e)));
+      }
+    });
+  }
+
+  // ---- calendar API ----------------------------------------------------
+
+  function api(method, path, body) {
+    return ensureToken().then(function (token) {
+      return fetch(API + path, {
+        method: method,
+        headers: {
+          Authorization: 'Bearer ' + token,
+          'Content-Type': 'application/json',
+        },
+        body: body ? JSON.stringify(body) : undefined,
+      }).then(function (res) {
+        if (res.status === 401) {
+          // Token no longer valid — drop the connected state.
+          accessToken = null;
+          connected = false;
+          try { localStorage.removeItem(CONNECTED_KEY); } catch (e) { /* ignore */ }
+          emit();
+        }
+        return res.json().catch(function () { return {}; }).then(function (data) {
+          if (!res.ok) {
+            throw new Error((data.error && data.error.message) || ('Google API error (HTTP ' + res.status + ')'));
+          }
+          return data;
+        });
+      });
+    });
+  }
+
+  function rruleFor(habit) {
+    if (habit.frequency === 'weekly') {
+      const days = (habit.days && habit.days.length) ? habit.days : [1, 2, 3, 4, 5, 6, 7];
+      const codes = [];
+      days.forEach(function (d) {
+        const code = DAY_CODES[((d % 7) + 7) % 7];
+        if (codes.indexOf(code) === -1) codes.push(code);
+      });
+      return 'RRULE:FREQ=WEEKLY;BYDAY=' + codes.join(',');
+    }
+    return 'RRULE:FREQ=DAILY';
+  }
+
+  function eventPayload(habit) {
+    const time = /^\d{2}:\d{2}$/.test(habit.remindTime || '') ? habit.remindTime : '09:00';
+    const parts = time.split(':').map(Number);
+    const now = new Date();
+    const start = new Date(now.getFullYear(), now.getMonth(), now.getDate(), parts[0], parts[1], 0);
+    if (start.getTime() <= now.getTime()) start.setDate(start.getDate() + 1); // first occurrence in the future
+    const end = new Date(start.getTime() + 30 * 60000);
+    const pad = function (n) { return String(n).padStart(2, '0'); };
+    const fmt = function (d) {
+      return d.getFullYear() + '-' + pad(d.getMonth() + 1) + '-' + pad(d.getDate()) +
+        'T' + pad(d.getHours()) + ':' + pad(d.getMinutes()) + ':00';
+    };
+    const tz = (Intl.DateTimeFormat().resolvedOptions().timeZone) || 'UTC';
+    const label = (habit.emoji ? habit.emoji + ' ' : '') + habit.name;
+    return {
+      summary: label,
+      description: 'Recurring reminder from Steady (' +
+        (habit.frequency === 'weekly' ? 'your scheduled days' : 'every day') +
+        '). Check it off in Steady to keep your streak going.',
+      start: { dateTime: fmt(start), timeZone: tz },
+      end: { dateTime: fmt(end), timeZone: tz },
+      recurrence: [rruleFor(habit)],
+      reminders: { useDefault: false, overrides: [{ method: 'popup', minutes: 0 }] },
+      transparency: 'transparent', // habits don't block your calendar as busy
+    };
+  }
+
+  function createEvent(habit) {
+    return api('POST', '/calendars/primary/events', eventPayload(habit)).then(function (ev) {
+      if (persistFn && ev && ev.id) {
+        try { persistFn(habit.id, ev.id); } catch (e) { console.warn(e); }
+      }
+      return ev;
+    });
+  }
+
+  function updateEvent(habit, eventId) {
+    return api('PATCH', '/calendars/primary/events/' + encodeURIComponent(eventId), eventPayload(habit));
+  }
+
+  function deleteEvent(eventId) {
+    return api('DELETE', '/calendars/primary/events/' + encodeURIComponent(eventId));
+  }
+
+  // Reconcile events for the given habits: create events for habits with
+  // reminders on (and no event yet), update the rest. Habits whose
+  // reminders were switched off or were deleted are handled by the store
+  // (it knows the event id and calls deleteEvent directly).
+  function syncHabits(list) {
+    if (!connected) return Promise.resolve({ created: 0, updated: 0 });
+    const jobs = [];
+    let created = 0, updated = 0;
+    (list || []).forEach(function (h) {
+      if (!h.remind) return;
+      if (h.gcalEventId) {
+        jobs.push(updateEvent(h, h.gcalEventId)
+          .then(function () { updated++; })
+          .catch(function (e) { console.warn('Could not update the calendar event for "' + h.name + '"', e); }));
+      } else {
+        jobs.push(createEvent(h)
+          .then(function () { created++; })
+          .catch(function (e) { console.warn('Could not create the calendar event for "' + h.name + '"', e); }));
+      }
+    });
+    return Promise.all(jobs).then(function () { return { created: created, updated: updated }; });
+  }
+
+  window.Steady = window.Steady || {};
+  window.Steady.google = {
+    init: init,
+    configure: configure,
+    clearConfig: clearConfig,
+    connect: connect,
+    disconnect: disconnect,
+    syncHabits: syncHabits,
+    createEvent: createEvent,
+    updateEvent: updateEvent,
+    deleteEvent: deleteEvent,
+    onPersist: function (fn) { persistFn = fn; },
+    isLibLoaded: function () { return libLoaded; },
+    isConfigured: function () { return !!config; },
+    isConnected: function () { return connected; },
+    getClientId: function () { return config ? config.clientId : ''; },
+    onChange: function (fn) {
+      listeners.add(fn);
+      return function () { listeners.delete(fn); };
+    },
+  };
+})();
+
+/* ============================================================
+   Module: js/notifications.js — in-app browser notifications.
+   ============================================================ */
+(function () {
+  'use strict';
+
+  let store = null;
+  let ticker = null;
+  const fired = new Set(); // '<habitId>:<date>' already notified this session
+
+  function isSupported() {
+    return typeof window.Notification !== 'undefined';
+  }
+
+  function permission() {
+    return isSupported() ? Notification.permission : 'unsupported';
+  }
+
+  function request() {
+    if (!isSupported()) return Promise.resolve('unsupported');
+    return Notification.requestPermission();
+  }
+
+  function dueNow(habit) {
+    if (!habit.remind || !habit.remindTime) return false;
+    const parts = habit.remindTime.split(':').map(Number);
+    if (parts.length !== 2 || isNaN(parts[0]) || isNaN(parts[1])) return false;
+    const now = new Date();
+    return now.getHours() === parts[0] && now.getMinutes() === parts[1];
+  }
+
+  function tick() {
+    if (!store || !isSupported() || Notification.permission !== 'granted') return;
+    const today = window.Steady.dates.today();
+    store.habits.forEach(function (h) {
+      if (!h.remind || !dueNow(h)) return;
+      const key = h.id + ':' + today;
+      if (fired.has(key)) return;
+      const done = store.completions.get(h.id);
+      if (done && done.has(today)) return;
+      fired.add(key);
+      try {
+        new Notification((h.emoji ? h.emoji + ' ' : '') + h.name, {
+          body: 'Time for your habit — one small step keeps the streak alive. 🌱',
+          tag: 'steady:' + key,
+        });
+      } catch (e) { /* notifications are best-effort */ }
+    });
+  }
+
+  function start() {
+    store = window.Steady.store;
+    if (ticker) return;
+    ticker = setInterval(tick, 20000);
+    tick();
+  }
+
+  function stop() {
+    if (ticker) { clearInterval(ticker); ticker = null; }
+  }
+
+  window.Steady = window.Steady || {};
+  window.Steady.notifications = {
+    isSupported: isSupported,
+    permission: permission,
+    request: request,
+    start: start,
+    stop: stop,
+  };
+})();
+
 /* ============================================================
    Module: js/db.js — database layer (IndexedDB) for Steady.
    Versioned schema, transactions, and indexes. Data models live
@@ -2735,6 +3323,7 @@ body.modal-open {
   const S = window.Steady.streaks;
   const db = window.Steady.db || null;
   const sb = window.Steady.supabase || null;
+  const G = window.Steady.google || null;
 
   const LEGACY_KEY = 'steady.data.v1';
   const THEME_KEY = 'steady.theme';
@@ -2818,6 +3407,27 @@ body.modal-open {
     applyHabits(legacy.habits);
     applyLogsFromObject(legacy.completions);
   }
+
+  function getHabit(id) {
+    return habits.find(function (h) { return h.id === id; });
+  }
+
+  // Push a habit's recurring event to Google Calendar (create or update).
+  function syncToCalendar(list) {
+    if (!G || !G.isConnected()) return;
+    G.syncHabits(list || habits).catch(function (e) {
+      console.warn('Calendar sync failed', e);
+    });
+  }
+
+  // Save the Google event id a habit was just given so later edits and
+  // deletes can target the same event.
+  if (G) G.onPersist(function (habitId, eventId) {
+    const h = getHabit(habitId);
+    if (!h) return;
+    h.gcalEventId = eventId;
+    write(function (t) { t.putHabit(h); });
+  });
 
   // Move a legacy localStorage payload into the database, then drop the
   // legacy key so stale copies never shadow newer data.
@@ -2955,12 +3565,16 @@ body.modal-open {
       color: data.color || PALETTE[habits.length % PALETTE.length],
       frequency: data.frequency === 'weekly' ? 'weekly' : 'daily',
       days: data.frequency === 'weekly' ? Array.from(data.days || []) : null,
+      remind: !!data.remind,
+      remindTime: /^\d{2}:\d{2}$/.test(String(data.remindTime || '')) ? data.remindTime : '09:00',
+      gcalEventId: null,
       createdAt: new Date().toISOString(),
       order: habits.length,
     };
     habits.push(habit);
     write(function (t) { t.putHabit(habit); });
     emit();
+    if (habit.remind) syncToCalendar([habit]);
     return habit;
   }
 
@@ -2974,15 +3588,34 @@ body.modal-open {
       habit.frequency = patch.frequency === 'weekly' ? 'weekly' : 'daily';
       habit.days = patch.frequency === 'weekly' ? Array.from(patch.days || []) : null;
     }
+    if (patch.remind != null) habit.remind = !!patch.remind;
+    if (patch.remindTime != null && /^\d{2}:\d{2}$/.test(String(patch.remindTime))) {
+      habit.remindTime = patch.remindTime;
+    }
     write(function (t) { t.putHabit(habit); });
     emit();
+    // Keep Google Calendar in step with the edited habit.
+    if (habit.remind) {
+      syncToCalendar([habit]);
+    } else if (habit.gcalEventId) {
+      const ev = habit.gcalEventId;
+      habit.gcalEventId = null;
+      write(function (t) { t.putHabit(habit); });
+      if (G && G.isConnected()) {
+        G.deleteEvent(ev).catch(function (e) { console.warn('Could not remove the calendar event', e); });
+      }
+    }
   }
 
   function deleteHabit(id) {
+    const habit = getHabit(id);
     habits = habits.filter(function (h) { return h.id !== id; });
     completions.delete(id);
     write(function (t) { t.deleteHabitWithLogs(id); });
     emit();
+    if (habit && habit.gcalEventId && G && G.isConnected()) {
+      G.deleteEvent(habit.gcalEventId).catch(function (e) { console.warn('Could not remove the calendar event', e); });
+    }
   }
 
   function reorderHabits(ids) {
@@ -3097,7 +3730,7 @@ body.modal-open {
     reorderHabits: reorderHabits,
     toggleCompletion: toggleCompletion,
     isCelebrating: isCelebrating,
-    getHabit: function (id) { return habits.find(function (h) { return h.id === id; }); },
+    getHabit: getHabit,
     initTheme: initTheme,
     setTheme: setTheme,
     getTheme: getTheme,
@@ -3907,6 +4540,8 @@ body.modal-open {
           color: habit.color,
           frequency: habit.frequency,
           days: new Set(habit.days || []),
+          remind: !!habit.remind,
+          remindTime: habit.remindTime || '09:00',
         }
       : {
           name: '',
@@ -3914,6 +4549,8 @@ body.modal-open {
           color: store.PALETTE[store.habits.length % store.PALETTE.length],
           frequency: 'daily',
           days: new Set(),
+          remind: false,
+          remindTime: '09:00',
         };
     build();
   }
@@ -3967,6 +4604,14 @@ body.modal-open {
       '<div class="day-chips">' +
       DAYS.map(function (d) { return '<button type="button" class="day-chip" data-day="' + d.v + '">' + d.l + '</button>'; }).join('') +
       '</div><div class="days-error">Pick at least one day</div></div>' +
+      '<div class="form-row remind-row">' +
+      '<label class="form-label" for="hf-remind">Reminder <span class="form-hint">(Google Calendar)</span></label>' +
+      '<div class="remind-controls">' +
+      '<label class="switch"><input type="checkbox" id="hf-remind" aria-label="Remind me in Google Calendar"><span class="switch-track"></span></label>' +
+      '<input type="time" id="hf-remind-time" class="input input-time" aria-label="Reminder time">' +
+      '</div>' +
+      '<p class="form-hint">Syncs a recurring event to your Google Calendar and notifies you at that time. Connect Google Calendar in Sync first.</p>' +
+      '</div>' +
       meta +
       '</div>' +
       '<div class="modal-foot">' +
@@ -3980,8 +4625,12 @@ body.modal-open {
 
     const nameInput = ov.querySelector('#hf-name');
     const emojiInput = ov.querySelector('#hf-emoji');
+    const remindInput = ov.querySelector('#hf-remind');
+    const timeInput = ov.querySelector('#hf-remind-time');
     nameInput.value = formState.name;
     emojiInput.value = formState.emoji;
+    remindInput.checked = formState.remind;
+    timeInput.value = formState.remindTime;
     syncUI(ov);
 
     nameInput.focus();
@@ -4016,6 +4665,8 @@ body.modal-open {
 
     nameInput.addEventListener('input', function () { formState.name = nameInput.value; });
     emojiInput.addEventListener('input', function () { formState.emoji = emojiInput.value; });
+    remindInput.addEventListener('change', function () { formState.remind = remindInput.checked; syncUI(ov); });
+    timeInput.addEventListener('input', function () { formState.remindTime = timeInput.value; });
     nameInput.addEventListener('keydown', function (e) { if (e.key === 'Enter') { e.preventDefault(); submit(); } });
     emojiInput.addEventListener('keydown', function (e) { if (e.key === 'Enter') { e.preventDefault(); submit(); } });
     ov.addEventListener('keydown', function (e) {
@@ -4045,6 +4696,8 @@ body.modal-open {
     ov.querySelectorAll('.day-chip').forEach(function (c) {
       c.classList.toggle('is-on', formState.days.has(Number(c.dataset.day)));
     });
+    const remindRow = ov.querySelector('.remind-row');
+    if (remindRow) remindRow.classList.toggle('has-remind', formState.remind);
   }
 
   function submit() {
@@ -4072,6 +4725,8 @@ body.modal-open {
       color: formState.color,
       frequency: formState.frequency,
       days: Array.from(formState.days),
+      remind: formState.remind,
+      remindTime: formState.remindTime,
     };
     if (editingId) {
       store.updateHabit(editingId, patch);
@@ -4157,6 +4812,8 @@ body.modal-open {
   'use strict';
 
   const sb = window.Steady.supabase || null;
+  const G = window.Steady.google || null;
+  const N = window.Steady.notifications || null;
   const { esc } = window.Steady.dom;
   const SEEN_KEY = 'steady.auth.seen';
 
@@ -4172,6 +4829,10 @@ body.modal-open {
     const brand = document.getElementById('auth-brand');
     if (brand) brand.innerHTML = '<span class="brand-mark">' + window.Steady.icons.sprout + '</span><span class="brand-name">steady</span>';
     if (sb) sb.onChange(reconsider);
+    if (G) G.onChange(function () {
+      // Only refresh the Google card so a half-typed form is never wiped.
+      if (visible) renderGoogle();
+    });
     reconsider();
   }
 
@@ -4202,6 +4863,10 @@ body.modal-open {
     render(mode || (sb && sb.isConfigured() ? 'login' : 'connect'), newNotice);
   }
 
+  function gcalHtml() {
+    return '<div id="gcal-card" class="gcal-card"></div>';
+  }
+
   function hide() {
     visible = false;
     if (screen) screen.classList.add('hidden');
@@ -4218,20 +4883,21 @@ body.modal-open {
 
     if (mode === 'connect') {
       if (title) title.textContent = 'Sync across your devices';
-      if (sub) sub.textContent = 'Steady works locally by default. Connect a free Supabase project to back up your habits and follow you anywhere.';
-      body.innerHTML = connectHtml(notice);
+      if (sub) sub.textContent = 'Steady works locally by default. Connect a free Supabase project to back up your habits and follow you anywhere — and link Google Calendar for reminders.';
+      body.innerHTML = connectHtml(notice) + gcalHtml();
       bindConnect();
     } else if (mode === 'register') {
       if (title) title.textContent = 'Create your account';
       if (sub) sub.textContent = 'A few seconds, then your habits sync everywhere you sign in.';
-      body.innerHTML = formHtml('register', notice);
+      body.innerHTML = formHtml('register', notice) + gcalHtml();
       bindForm('register');
     } else {
       if (title) title.textContent = 'Welcome back';
       if (sub) sub.textContent = 'Log in to pull your habits from the cloud.';
-      body.innerHTML = formHtml('login', notice);
+      body.innerHTML = formHtml('login', notice) + gcalHtml();
       bindForm('login');
     }
+    renderGoogle();
   }
 
   function connectHtml(notice) {
@@ -4351,6 +5017,116 @@ body.modal-open {
     });
   }
 
+  // ---- Google Calendar card -------------------------------------------
+
+  function renderGoogle() {
+    const card = document.getElementById('gcal-card');
+    if (!card) return;
+    if (!G) { card.innerHTML = ''; return; }
+    if (!G.isLibLoaded()) {
+      card.innerHTML =
+        '<div class="gcal-head"><span class="gcal-g">G</span>' +
+        '<div class="gcal-title"><strong>Google Calendar</strong><span class="gcal-status">library loading…</span></div></div>';
+      return;
+    }
+    if (!G.isConfigured()) {
+      card.innerHTML =
+        '<div class="gcal-head"><span class="gcal-g">G</span>' +
+        '<div class="gcal-title"><strong>Google Calendar reminders</strong><span class="gcal-status">not connected</span></div></div>' +
+        '<form class="auth-form" id="gcal-config-form" novalidate>' +
+        '<div class="form-row"><label class="form-label" for="gcal-client-id">Google Client ID</label>' +
+        '<input class="input" id="gcal-client-id" type="text" placeholder="xxxxxxxx.apps.googleusercontent.com" autocomplete="off">' +
+        '<p class="auth-hint">Create one free in Google Cloud Console → APIs &amp; Services → Credentials → OAuth client (Web application), and add this site to <strong>Authorized JavaScript origins</strong>. It is public by design.</p></div>' +
+        '<button class="btn btn-block" type="submit" id="gcal-save">Save client ID</button>' +
+        '</form>' +
+        '<p class="auth-hint">Connect once, then habits with reminders on are mirrored as recurring calendar events that notify you.</p>';
+      bindGcalConfig();
+      return;
+    }
+    if (!G.isConnected()) {
+      card.innerHTML =
+        '<div class="gcal-head"><span class="gcal-g">G</span>' +
+        '<div class="gcal-title"><strong>Google Calendar reminders</strong><span class="gcal-status">not connected</span></div></div>' +
+        '<button class="btn btn-block" id="gcal-connect">Connect Google Calendar</button>' +
+        '<button class="gcal-link" id="gcal-change">Use a different client ID</button>';
+      bindGcalConnect();
+      return;
+    }
+    // Connected.
+    const notifyLabel = N && N.isSupported()
+      ? (N.permission() === 'granted' ? 'Browser notifications: on' : 'Enable browser notifications')
+      : '';
+    card.innerHTML =
+      '<div class="gcal-head"><span class="gcal-g">G</span>' +
+      '<div class="gcal-title"><strong>Google Calendar reminders</strong><span class="gcal-status gcal-ok">connected</span></div></div>' +
+      '<p class="auth-hint">Habits with reminders on are synced as recurring events. Google Calendar notifies you at the set time on your scheduled days — even when the app is closed.</p>' +
+      '<div class="gcal-actions">' +
+      '<button class="btn btn-block" id="gcal-sync-now">Sync habits now</button>' +
+      (notifyLabel ? '<button class="btn btn-ghost btn-block" id="gcal-notify">' + notifyLabel + '</button>' : '') +
+      '<button class="gcal-link" id="gcal-disconnect">Disconnect Google Calendar</button>' +
+      '</div>';
+    bindGcalConnected(notifyLabel);
+  }
+
+  function bindGcalConfig() {
+    const form = document.getElementById('gcal-config-form');
+    if (!form) return;
+    form.addEventListener('submit', function (e) {
+      e.preventDefault();
+      const id = document.getElementById('gcal-client-id').value.trim();
+      if (!id) return;
+      G.configure(id).then(function (ok) {
+        if (ok) renderGoogle();
+      });
+    });
+  }
+
+  function bindGcalConnect() {
+    const btn = document.getElementById('gcal-connect');
+    if (!btn) return;
+    btn.addEventListener('click', function () {
+      btn.disabled = true;
+      btn.textContent = 'Connecting…';
+      G.connect().then(function () {
+        window.Steady.toast.show('Google Calendar connected — syncing your habits.', { type: 'success', title: 'Connected' });
+        G.syncHabits(window.Steady.store.habits).then(function (r) {
+          if (r && (r.created || r.updated)) {
+            window.Steady.toast.show('Created ' + r.created + ', updated ' + r.updated + ' calendar event(s).', { type: 'info', title: 'Synced' });
+          }
+        }).catch(function () { /* silent — logged upstream */ });
+      }).catch(function (err) {
+        btn.disabled = false;
+        btn.textContent = 'Connect Google Calendar';
+        window.Steady.toast.show(err && err.message ? err.message : 'Could not connect Google Calendar.', { type: 'danger', title: 'Google sign-in' });
+      });
+    });
+    const change = document.getElementById('gcal-change');
+    if (change) change.addEventListener('click', function () { G.clearConfig(); renderGoogle(); });
+  }
+
+  function bindGcalConnected(notifyLabel) {
+    const sync = document.getElementById('gcal-sync-now');
+    if (sync) sync.addEventListener('click', function () {
+      sync.disabled = true;
+      G.syncHabits(window.Steady.store.habits).then(function (r) {
+        window.Steady.toast.show('Synced — ' + (r.created || 0) + ' created, ' + (r.updated || 0) + ' updated.', { type: 'success', title: 'Calendar synced' });
+        sync.disabled = false;
+      }).catch(function () { sync.disabled = false; });
+    });
+    const notify = document.getElementById('gcal-notify');
+    if (notify && notifyLabel && notifyLabel.indexOf('Enable') === 0) {
+      notify.addEventListener('click', function () {
+        if (!N) return;
+        N.request().then(function () { renderGoogle(); });
+      });
+    }
+    const disc = document.getElementById('gcal-disconnect');
+    if (disc) disc.addEventListener('click', function () {
+      G.disconnect();
+      window.Steady.toast.show('Google Calendar disconnected.', { type: 'info', title: 'Disconnected' });
+    });
+  }
+
   function flash(msg) {
     let el = body.querySelector('.auth-notice');
     if (!el) {
@@ -4371,6 +5147,7 @@ body.modal-open {
     isVisible: function () { return visible; },
   };
 })();
+
 /* ============================================================
    Module: js/components/Topbar.js — brand, account state, theme toggle, actions.
    ============================================================ */
@@ -4379,6 +5156,7 @@ body.modal-open {
 
   const store = window.Steady.store;
   const sb = window.Steady.supabase || null;
+  const G = window.Steady.google || null;
   const { esc } = window.Steady.dom;
 
   let themeBtn = null;
@@ -4407,37 +5185,51 @@ body.modal-open {
       });
       renderAccount();
       if (sb) sb.onChange(renderAccount);
+      if (G) G.onChange(renderAccount);
     }
   }
 
-  // Reflects auth state: avatar chip (sign out on click) when signed in,
+  // Reflects account state: a calendar chip when Google Calendar is
+  // connected, then the avatar chip (sign out on click) when signed in,
   // a "Sign in" button when a project is configured, or a "Sync" button
   // when the app is running local-only so sync stays discoverable.
   function renderAccount() {
     const holder = document.getElementById('account-chip');
     if (!holder) return;
+    const parts = [];
+    const binds = [];
+    if (G && G.isConnected()) {
+      parts.push('<button id="gcal-chip" class="chip-icon" title="Google Calendar connected — manage in Sync" aria-label="Google Calendar connected">' + window.Steady.icons.calendar + '</button>');
+      binds.push('gcal-chip');
+    }
     if (sb && sb.isAuthed()) {
       const u = sb.getUser();
       const email = (u && (u.email || '')) || 'Account';
       const initial = String(email).charAt(0).toUpperCase() || '?';
-      holder.innerHTML = '<button id="account-btn" class="chip-user" title="' + esc(email) + ' — sign out">' + esc(initial) + '</button>';
-      document.getElementById('account-btn').addEventListener('click', function () {
-        sb.signOut();
-        window.Steady.toast.show('Signed out. Your local copy is safe.', { title: 'Bye for now' });
-      });
+      parts.push('<button id="account-btn" class="chip-user" title="' + esc(email) + ' — sign out">' + esc(initial) + '</button>');
+      binds.push('account-btn');
     } else if (sb && sb.isLibLoaded() && sb.isConfigured()) {
-      holder.innerHTML = '<button id="sign-in-btn" class="btn btn-ghost">Sign in</button>';
-      document.getElementById('sign-in-btn').addEventListener('click', function () {
-        window.Steady.components.AuthScreen.show('login');
-      });
+      parts.push('<button id="sign-in-btn" class="btn btn-ghost">Sign in</button>');
+      binds.push('sign-in-btn');
     } else if (sb && sb.isLibLoaded()) {
-      holder.innerHTML = '<button id="sync-btn" class="btn btn-ghost">' + window.Steady.icons.calendar + ' Sync</button>';
-      document.getElementById('sync-btn').addEventListener('click', function () {
-        window.Steady.components.AuthScreen.show('connect');
-      });
-    } else {
-      holder.innerHTML = '';
+      parts.push('<button id="sync-btn" class="btn btn-ghost">' + window.Steady.icons.calendar + ' Sync</button>');
+      binds.push('sync-btn');
     }
+    holder.innerHTML = parts.join('');
+    binds.forEach(function (id) {
+      const btn = document.getElementById(id);
+      if (!btn) return;
+      if (id === 'account-btn') {
+        btn.addEventListener('click', function () {
+          sb.signOut();
+          window.Steady.toast.show('Signed out. Your local copy is safe.', { title: 'Bye for now' });
+        });
+      } else {
+        btn.addEventListener('click', function () {
+          window.Steady.components.AuthScreen.show('connect');
+        });
+      }
+    });
   }
 
   function updateThemeIcon() {
@@ -4460,6 +5252,8 @@ body.modal-open {
 
   const store = window.Steady.store;
   const sb = window.Steady.supabase || null;
+  const G = window.Steady.google || null;
+  const N = window.Steady.notifications || null;
   const C = window.Steady.components;
 
   store.initTheme();
@@ -4484,9 +5278,10 @@ body.modal-open {
     C.HabitForm.open();
   });
 
-  // Kick off the cloud layer (never blocks rendering — the lib is picked
-  // up whenever the async CDN script lands).
+  // Kick off the cloud layers (never blocks rendering — the libs are
+  // picked up whenever the async CDN scripts land).
   if (sb) sb.init();
+  if (G) G.init();
 
   store.load().then(function () {
     C.Topbar.init();
@@ -4504,8 +5299,16 @@ body.modal-open {
 
     // Decides whether to show the welcome / sign-in screen.
     C.AuthScreen.init();
+
+    // In-app browser notifications for habit reminder times (while the
+    // app is open). Google Calendar covers the rest.
+    if (N) N.start();
   });
 })();
+
+
+
+
   </script>
 </body>
 </html>

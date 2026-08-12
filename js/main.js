@@ -7,6 +7,8 @@
 
   const store = window.Steady.store;
   const sb = window.Steady.supabase || null;
+  const G = window.Steady.google || null;
+  const N = window.Steady.notifications || null;
   const C = window.Steady.components;
 
   store.initTheme();
@@ -31,9 +33,10 @@
     C.HabitForm.open();
   });
 
-  // Kick off the cloud layer (never blocks rendering — the lib is picked
-  // up whenever the async CDN script lands).
+  // Kick off the cloud layers (never blocks rendering — the libs are
+  // picked up whenever the async CDN scripts land).
   if (sb) sb.init();
+  if (G) G.init();
 
   store.load().then(function () {
     C.Topbar.init();
@@ -51,5 +54,9 @@
 
     // Decides whether to show the welcome / sign-in screen.
     C.AuthScreen.init();
+
+    // In-app browser notifications for habit reminder times (while the
+    // app is open). Google Calendar covers the rest.
+    if (N) N.start();
   });
 })();
