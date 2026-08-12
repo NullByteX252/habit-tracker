@@ -1,0 +1,10 @@
+# Freebuff app workspace — not part of the project
+.freebuff/
+
+# Logs
+*.log
+*.log.*
+
+# OS noise
+.DS_Store
+Thumbs.db
